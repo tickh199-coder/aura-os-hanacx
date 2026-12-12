@@ -204,12 +204,16 @@ fun AuraRootApp(hwSr: Int = 48000) {
             val projMgr = remember { ctx.getSystemService(MediaProjectionManager::class.java) }
             val captureLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
                 if (res.resultCode == Activity.RESULT_OK && res.data != null) {
+                    val proj = projMgr?.getMediaProjection(res.resultCode, res.data!!)
+                    if (proj == null) {
+                        captureError = "ไม่สามารถเปิด MediaProjection ได้"
+                        return@rememberLauncherForActivityResult
+                    }
                     captureError = null
                     streamer.stop()
                     activeIdx = -1
                     activeRadio = null
                     startFgService("Live App Audio Capture", "HANAC-X DSP · Self-Exclusion ON", withProjection = true)
-                    val proj = projMgr.getMediaProjection(res.resultCode, res.data!!)
                     appCapture.startAppCapture(
                         proj = proj,
                         sampleRate = hwSr,
@@ -362,7 +366,12 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                                 onStart = {
                                                     captureError = null
                                                     if (captureMode == ExternalCaptureMode.APP_AUDIO) {
-                                                        captureLauncher.launch(projMgr.createScreenCaptureIntent())
+                                                        val intent = projMgr?.createScreenCaptureIntent()
+                                                        if (intent != null) {
+                                                            captureLauncher.launch(intent)
+                                                        } else {
+                                                            captureError = "อุปกรณ์นี้ไม่รองรับการจับเสียงจากแอปอื่น"
+                                                        }
                                                     } else {
                                                         streamer.stop()
                                                         activeIdx = -1
