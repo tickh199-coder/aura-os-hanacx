@@ -907,8 +907,9 @@ impl HanacxEngine {
         for b in 0..peq_cnt { self.peq[b].flush(); }
         for s in 0..SPEC_BANDS { self.spec_bp[s].flush(); }
 
+        let n2 = (frames.max(1) * 2) as f64;
         let post_rms_db = (10.0 * (sum_post / n2 + 1e-12).log10()) as f32;
-        let tp_db = (20.0 * (max_post_tp.max(1e-6))).max(-96.0);
+        let tp_db = (20.0 * max_post_tp.max(1e-6).log10()).max(-96.0);
         out_tel[0] = (10.0 * (sum_pre / n2 + 1e-12).log10()) as f32;
         out_tel[1] = post_rms_db;
         out_tel[2] = -20.0 * (min_lim_g + 1e-6).log10();
