@@ -1,0 +1,1011 @@
+use std::f64::consts::{LN_2, PI, SQRT_2};
+
+pub const MAX_PEQ_BANDS: usize = 32;
+pub const TELEMETRY_LEN: usize = 64;
+pub const SPEC_BANDS: usize = 16;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PeqBandCfg {
+    pub enabled: u32,
+    pub filter_type: u32,
+    pub fc: f32,
+    pub gain_db: f32,
+    pub q: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DynEqBandCfg {
+    pub enabled: u32,
+    pub mode_below: u32,
+    pub fc: f32,
+    pub q: f32,
+    pub range_db: f32,
+    pub thresh_db: f32,
+    pub attack_ms: f32,
+    pub release_ms: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct StemCfg {
+    pub gain_db: f32,
+    pub mute: u32,
+    pub solo: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HanacxDspParams {
+    pub bypass: u32,
+    pub auto_preamp_on: u32,
+    pub manual_trim_db: f32,
+    pub bass_db: f32,
+    pub bass_freq: f32,
+    pub mid_db: f32,
+    pub treble_db: f32,
+    pub mud_cut_db: f32,
+    pub clarity_db: f32,
+    pub deesser_on: u32,
+    pub deesser_thresh_db: f32,
+    pub deesser_depth_db: f32,
+    pub bass_enhance_pct: f32,
+    pub monitor_gain_db: f32,
+    pub loudness_match_on: u32,
+    pub limiter_on: u32,
+    pub true_peak_on: u32,
+    pub limiter_ceil_db: f32,
+    pub adv_release_ms: f32,
+    pub lim_adaptive: u32,
+    pub lim_clip_pct: f32,
+    pub exciter_pct: f32,
+    pub exciter_freq: f32,
+    pub exciter_warmth_pct: f32,
+    pub air_pct: f32,
+    pub vbass_pct: f32,
+    pub vbass_freq: f32,
+    pub vbass_warmth_pct: f32,
+    pub glue_pct: f32,
+    pub glue_attack_ms: f32,
+    pub glue_release_ms: f32,
+    pub glue_mix_pct: f32,
+    pub glue_sc_hz: f32,
+    pub glue_makeup_db: f32,
+    pub mb_pct: f32,
+    pub mb_x1_hz: f32,
+    pub mb_x2_hz: f32,
+    pub mb_thresh_shift: f32,
+    pub mb_low_db: f32,
+    pub mb_mid_db: f32,
+    pub mb_high_db: f32,
+    pub width_pct: f32,
+    pub stage_pct: f32,
+    pub depth_pct: f32,
+    pub height_pct: f32,
+    pub room_mix_pct: f32,
+    pub room_size_pct: f32,
+    pub room_damping_pct: f32,
+    pub early_ref_pct: f32,
+    pub late_ref_pct: f32,
+    pub room_bleed_pct: f32,
+    pub crossfeed_on: u32,
+    pub crossfeed_level_db: f32,
+    pub crossfeed_fc: f32,
+    pub crossfeed_delay_us: f32,
+    pub speaker_guard_hz: f32,
+    pub deq_master_on: u32,
+    pub deq_rel_on: u32,
+    pub loud_auto_on: u32,
+    pub loud_target_lufs: f32,
+    pub loud_max_boost_db: f32,
+    pub peq_count: u32,
+    pub peq_bands: [PeqBandCfg; MAX_PEQ_BANDS],
+    pub dyn_bands: [DynEqBandCfg; 4],
+    pub stems: [StemCfg; 4],
+}
+
+impl Default for HanacxDspParams {
+    fn default() -> Self {
+        let mut p: Self = unsafe { std::mem::zeroed() };
+        p.auto_preamp_on = 1;
+        p.bass_freq = 85.0;
+        p.deesser_on = 1;
+        p.deesser_thresh_db = -18.0;
+        p.deesser_depth_db = 1.5;
+        p.loudness_match_on = 1;
+        p.limiter_on = 1;
+        p.true_peak_on = 1;
+        p.limiter_ceil_db = -0.3;
+        p.adv_release_ms = 80.0;
+        p.exciter_freq = 110.0;
+        p.vbass_freq = 80.0;
+        p.glue_attack_ms = 12.0;
+        p.glue_release_ms = 220.0;
+        p.glue_mix_pct = 100.0;
+        p.glue_sc_hz = 20.0;
+        p.mb_x1_hz = 160.0;
+        p.mb_x2_hz = 3200.0;
+        p.width_pct = 100.0;
+        p.stage_pct = 50.0;
+        p.depth_pct = 30.0;
+        p.room_size_pct = 100.0;
+        p.room_damping_pct = 35.0;
+        p.early_ref_pct = 20.0;
+        p.late_ref_pct = 15.0;
+        p.crossfeed_level_db = 4.5;
+        p.crossfeed_fc = 700.0;
+        p.crossfeed_delay_us = 250.0;
+        p.speaker_guard_hz = 10.0;
+        p.loud_target_lufs = -14.0;
+        p.loud_max_boost_db = 9.0;
+        p.peq_count = 10;
+        let freqs = [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
+        for (i, &f) in freqs.iter().enumerate() {
+            p.peq_bands[i] = PeqBandCfg { enabled: 1, filter_type: 0, fc: f, gain_db: 0.0, q: 1.41 };
+        }
+        p
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Biquad64 {
+    b0: f64, b1: f64, b2: f64, a1: f64, a2: f64,
+    z1_l: f64, z2_l: f64, z1_r: f64, z2_r: f64,
+}
+
+impl Biquad64 {
+    fn set(&mut self, ftype: u32, fc: f64, gain_db: f64, q: f64, fs: f64) {
+        let f = fc.clamp(15.0, fs * 0.48);
+        let q = q.clamp(0.1, 18.0);
+        let w0 = 2.0 * PI * f / fs;
+        let cw = w0.cos();
+        let sw = w0.sin();
+        let a = 10.0_f64.powf(gain_db / 40.0);
+        let alpha = sw / (2.0 * q);
+        let (b0, b1, b2, a0, a1, a2) = match ftype {
+            1 => {
+                let beta = a.sqrt() * (sw / SQRT_2);
+                (
+                    a * ((a + 1.0) - (a - 1.0) * cw + beta),
+                    2.0 * a * ((a - 1.0) - (a + 1.0) * cw),
+                    a * ((a + 1.0) - (a - 1.0) * cw - beta),
+                    (a + 1.0) + (a - 1.0) * cw + beta,
+                    -2.0 * ((a - 1.0) + (a + 1.0) * cw),
+                    (a + 1.0) + (a - 1.0) * cw - beta,
+                )
+            }
+            2 => {
+                let beta = a.sqrt() * (sw / SQRT_2);
+                (
+                    a * ((a + 1.0) + (a - 1.0) * cw + beta),
+                    -2.0 * a * ((a - 1.0) + (a + 1.0) * cw),
+                    a * ((a + 1.0) + (a - 1.0) * cw - beta),
+                    (a + 1.0) - (a - 1.0) * cw + beta,
+                    2.0 * ((a - 1.0) - (a + 1.0) * cw),
+                    (a + 1.0) - (a - 1.0) * cw - beta,
+                )
+            }
+            3 => ((1.0 - cw) * 0.5, 1.0 - cw, (1.0 - cw) * 0.5, 1.0 + alpha, -2.0 * cw, 1.0 - alpha),
+            4 => ((1.0 + cw) * 0.5, -(1.0 + cw), (1.0 + cw) * 0.5, 1.0 + alpha, -2.0 * cw, 1.0 - alpha),
+            5 => (1.0 - alpha, -2.0 * cw, 1.0 + alpha, 1.0 + alpha, -2.0 * cw, 1.0 - alpha),
+            6 => (alpha, 0.0, -alpha, 1.0 + alpha, -2.0 * cw, 1.0 - alpha),
+            _ => {
+                if gain_db.abs() < 0.01 {
+                    self.b0 = 1.0; self.b1 = 0.0; self.b2 = 0.0; self.a1 = 0.0; self.a2 = 0.0;
+                    return;
+                }
+                (1.0 + alpha * a, -2.0 * cw, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * cw, 1.0 - alpha / a)
+            }
+        };
+        self.b0 = b0 / a0; self.b1 = b1 / a0; self.b2 = b2 / a0;
+        self.a1 = a1 / a0; self.a2 = a2 / a0;
+    }
+
+    #[inline(always)]
+    fn process(&mut self, l: f64, r: f64) -> (f64, f64) {
+        let yl = self.b0 * l + self.z1_l;
+        self.z1_l = self.b1 * l - self.a1 * yl + self.z2_l;
+        self.z2_l = self.b2 * l - self.a2 * yl;
+        let yr = self.b0 * r + self.z1_r;
+        self.z1_r = self.b1 * r - self.a1 * yr + self.z2_r;
+        self.z2_r = self.b2 * r - self.a2 * yr;
+        (yl, yr)
+    }
+
+    #[inline(always)]
+    fn process_mono(&mut self, x: f64) -> f64 {
+        let y = self.b0 * x + self.z1_l;
+        self.z1_l = self.b1 * x - self.a1 * y + self.z2_l;
+        self.z2_l = self.b2 * x - self.a2 * y;
+        y
+    }
+
+    fn flush(&mut self) {
+        for z in [&mut self.z1_l, &mut self.z2_l, &mut self.z1_r, &mut self.z2_r] {
+            if !z.is_finite() || z.abs() < 1e-30 { *z = 0.0; }
+        }
+    }
+
+    fn mag_db(&self, freq_hz: f64, fs: f64) -> f64 {
+        let w = 2.0 * PI * freq_hz.clamp(10.0, fs * 0.49) / fs;
+        let (cw, sw) = (w.cos(), w.sin());
+        let (c2, s2) = ((2.0 * w).cos(), (2.0 * w).sin());
+        let nr = self.b0 + self.b1 * cw + self.b2 * c2;
+        let ni = -(self.b1 * sw + self.b2 * s2);
+        let dr = 1.0 + self.a1 * cw + self.a2 * c2;
+        let di = -(self.a1 * sw + self.a2 * s2);
+        10.0 * ((nr * nr + ni * ni) / (dr * dr + di * di).max(1e-18)).log10()
+    }
+}
+
+#[inline(always)]
+fn ln_cosh_safe(x: f64) -> f64 {
+    let a = x.abs();
+    a + (-2.0 * a).exp().ln_1p() - LN_2
+}
+
+struct HallFdn {
+    lines: [Vec<f64>; 8],
+    pos: [usize; 8],
+    lens: [usize; 8],
+    damp_lp: [f64; 8],
+    pre_l: Vec<f64>,
+    pre_r: Vec<f64>,
+    pre_pos: usize,
+    hp: Biquad64,
+}
+
+impl HallFdn {
+    fn new(fs: f64) -> Self {
+        let primes = [1487, 1741, 2089, 2393, 2713, 3049, 3457, 3821];
+        let scale = fs / 48000.0;
+        let lens = primes.map(|p| ((p as f64 * scale).round() as usize).max(64));
+        let lines = std::array::from_fn(|i| vec![0.0; lens[i] * 2]);
+        let pre_len = ((fs * 0.08).round() as usize).max(64);
+        let mut hp = Biquad64::default();
+        hp.set(4, 130.0, 0.0, SQRT_2 * 0.5, fs);
+        Self { lines, pos: [0; 8], lens, damp_lp: [0.0; 8], pre_l: vec![0.0; pre_len], pre_r: vec![0.0; pre_len], pre_pos: 0, hp }
+    }
+
+    #[inline(always)]
+    fn process(&mut self, l: f64, r: f64, p: &HanacxDspParams, fs: f64) -> (f64, f64) {
+        let mix = (p.room_mix_pct as f64 / 100.0).clamp(0.0, 1.0);
+        if mix < 0.005 { return (l, r); }
+
+        let (hl, hr) = self.hp.process(l, r);
+        let pn = self.pre_l.len();
+        let pre_delay = (((0.004 + 0.016 * (p.stage_pct as f64 / 100.0)) * (p.room_size_pct as f64 / 100.0).clamp(0.65, 1.5)) * fs).round() as usize;
+        let pre_tap = (self.pre_pos + pn - pre_delay.min(pn - 1)) % pn;
+        let wl = self.pre_l[pre_tap];
+        let wr = self.pre_r[pre_tap];
+        self.pre_l[self.pre_pos] = hl;
+        self.pre_r[self.pre_pos] = hr;
+        self.pre_pos = (self.pre_pos + 1) % pn;
+
+        let size = (p.room_size_pct as f64 / 100.0).clamp(0.65, 1.5);
+        let rt60 = 1.0 + (size - 0.65) / 0.85 * 1.6;
+        let damp = ((p.room_damping_pct as f64 - 5.0) / 75.0).clamp(0.0, 1.0);
+        let damp_a = 1.0 - (-2.0 * PI * (12000.0 * (2500.0 / 12000.0_f64).powf(damp)) / fs).exp();
+
+        let mut x = [0.0_f64; 8];
+        let mut early_l = 0.0;
+        let mut early_r = 0.0;
+        for ch in 0..8 {
+            let cap = self.lines[ch].len();
+            let active_len = ((self.lens[ch] as f64 * size).round() as usize).clamp(32, cap - 1);
+            let ridx = (self.pos[ch] + cap - active_len) % cap;
+            let raw = self.lines[ch][ridx];
+            self.damp_lp[ch] += damp_a * (raw - self.damp_lp[ch]);
+            let rt_g = 10.0_f64.powf(-3.0 * (active_len as f64 / fs) / rt60);
+            x[ch] = self.damp_lp[ch] * rt_g;
+            if ch < 4 { early_l += x[ch] * 0.25; } else { early_r += x[ch] * 0.25; }
+        }
+
+        let mut s0 = [0.0; 8];
+        for i in 0..4 { s0[i] = x[2 * i] + x[2 * i + 1]; s0[i + 4] = x[2 * i] - x[2 * i + 1]; }
+        let mut s1 = [0.0; 8];
+        for i in 0..2 {
+            s1[i] = s0[2 * i] + s0[2 * i + 1]; s1[i + 2] = s0[2 * i] - s0[2 * i + 1];
+            s1[i + 4] = s0[2 * i + 4] + s0[2 * i + 5]; s1[i + 6] = s0[2 * i + 4] - s0[2 * i + 5];
+        }
+        let mut y = [0.0; 8];
+        for i in 0..4 { y[2 * i] = (s1[i] + s1[i + 4]) * 0.35355339; y[2 * i + 1] = (s1[i] - s1[i + 4]) * 0.35355339; }
+
+        for ch in 0..8 {
+            let inp = if ch % 2 == 0 { wl } else { wr } * 0.35;
+            let cap = self.lines[ch].len();
+            self.lines[ch][self.pos[ch]] = y[ch] + inp;
+            self.pos[ch] = (self.pos[ch] + 1) % cap;
+        }
+
+        let late_l = (x[0] + x[2] - x[4] + x[6]) * 0.35;
+        let late_r = (x[1] - x[3] + x[5] + x[7]) * 0.35;
+        let depth_n = (p.depth_pct as f64 / 100.0).clamp(0.0, 1.0);
+        let eg = mix * (p.early_ref_pct as f64 / 100.0) * 1.1 * (0.85 + depth_n * 0.3);
+        let lg = mix * (p.late_ref_pct as f64 / 100.0) * 1.1 * (0.80 + depth_n * 0.5);
+        let bleed = (p.room_bleed_pct as f64 / 100.0).clamp(0.0, 0.6);
+        let wet_l = early_l * eg + early_r * eg * bleed + late_l * lg;
+        let wet_r = early_r * eg + early_l * eg * bleed + late_r * lg;
+        let dry_c = 1.0 / (1.0 + eg * eg + lg * lg).sqrt();
+        (l * dry_c + wet_l, r * dry_c + wet_r)
+    }
+}
+
+pub struct HanacxEngine {
+    fs: f64,
+    params: HanacxDspParams,
+    auto_preamp_db: f64,
+    stem_lo: [Biquad64; 3], stem_hi: [Biquad64; 2],
+    stem_mid_lp: [Biquad64; 2], stem_high_hp: [Biquad64; 2], stem_direct_ap: [Biquad64; 2],
+    mud: Biquad64, bass: Biquad64, mid: Biquad64, treble: Biquad64, clarity: Biquad64,
+    peq: [Biquad64; MAX_PEQ_BANDS],
+    deess_sc: Biquad64, deess_eq: Biquad64, deess_env: f64, deess_gr: f64,
+    deq_sc: [Biquad64; 4], deq_eq: [Biquad64; 4], deq_env: [f64; 4], deq_dg: [f64; 4], deq_lt: f64,
+    mb_lo: [Biquad64; 3], mb_up: [Biquad64; 2], mb_md: [Biquad64; 2], mb_hi: [Biquad64; 2],
+    mb_env: [f64; 3], mb_gr: [f64; 3],
+    guard_hpf: [Biquad64; 2],
+    ex_lp: [f64; 4], ex_hp: [f64; 2],
+    vb_lp: [f64; 4], vb_env: [f64; 2], vb_hp: [f64; 4], vb_out_lp: [f64; 4],
+    air_hp: [f64; 2], air_u: [f64; 2], air_f: [f64; 2],
+    glue_sc_hp: [f64; 2], glue_env: f64, glue_gr: f64,
+    haas_l: Vec<f64>, haas_r: Vec<f64>, haas_pos: usize,
+    height_shelf: Biquad64,
+    cf_shelf: Biquad64, cf_lp: Biquad64, cf_dl: Vec<f64>, cf_dr: Vec<f64>, cf_pos: usize,
+    hall: HallFdn,
+    la_len: usize, la_l: Vec<f32>, la_r: Vec<f32>, la_pk: Vec<f32>, la_pos: usize, lim_gain: f32, lim_gs: f32,
+    tp_hist_l: [f32; 16], tp_hist_r: [f32; 16], tp_idx: usize, tp_coefs: [[f32; 16]; 3],
+    byp_l: Vec<f32>, byp_r: Vec<f32>, byp_pos: usize,
+    k1_pre: Biquad64, k2_pre: Biquad64, k1_post: Biquad64, k2_post: Biquad64,
+    lufs_acc_pre: f64, lufs_acc_post: f64, lufs_cnt: usize, lufs_n100: usize,
+    lufs_ring_pre: [f64; 30], lufs_ring_post: [f64; 30], lufs_rpos: usize, lufs_filled: usize,
+    lufs_hist_cnt: [u32; 751], lufs_hist_sum: [f64; 751],
+    lufs_m: f32, lufs_s: f32, lufs_i: f32, lufs_src_s: f32, auto_norm_db: f64,
+    dc_x1: [f64; 2], dc_y1: [f64; 2],
+    spec_bp: [Biquad64; SPEC_BANDS], spec_env: [f64; SPEC_BANDS],
+    fault_bypass: bool,
+}
+
+impl HanacxEngine {
+    pub fn new(sample_rate: u32) -> Self {
+        let fs = (sample_rate.max(8000)) as f64;
+        let la_len = ((fs * 0.005).round() as usize).clamp(16, 960);
+        let haas_len = ((fs * 0.015).round() as usize).max(64);
+        let cf_len = ((fs * 0.002).round() as usize).max(16);
+
+        let mut tp_coefs = [[0.0_f32; 16]; 3];
+        for q in 1..=3 {
+            let f = q as f64 / 4.0;
+            let mut sm = 0.0;
+            for k in 0..16 {
+                let t = (k as f64) - 7.0 - f;
+                let a = PI * t;
+                let sn = if t.abs() < 1e-9 { 1.0 } else { a.sin() / a };
+                let u = t / 8.0;
+                let w = sn * (0.42 + 0.5 * (PI * u).cos() + 0.08 * (2.0 * PI * u).cos());
+                tp_coefs[q - 1][k] = w as f32;
+                sm += w;
+            }
+            for k in 0..16 { tp_coefs[q - 1][k] /= sm as f32; }
+        }
+
+        let mut eng = Self {
+            fs, params: HanacxDspParams::default(), auto_preamp_db: 0.0,
+            stem_lo: [Biquad64::default(); 3], stem_hi: [Biquad64::default(); 2],
+            stem_mid_lp: [Biquad64::default(); 2], stem_high_hp: [Biquad64::default(); 2], stem_direct_ap: [Biquad64::default(); 2],
+            mud: Biquad64::default(), bass: Biquad64::default(), mid: Biquad64::default(), treble: Biquad64::default(), clarity: Biquad64::default(),
+            peq: [Biquad64::default(); MAX_PEQ_BANDS],
+            deess_sc: Biquad64::default(), deess_eq: Biquad64::default(), deess_env: 0.0, deess_gr: 0.0,
+            deq_sc: [Biquad64::default(); 4], deq_eq: [Biquad64::default(); 4], deq_env: [0.0; 4], deq_dg: [0.0; 4], deq_lt: 0.0,
+            mb_lo: [Biquad64::default(); 3], mb_up: [Biquad64::default(); 2], mb_md: [Biquad64::default(); 2], mb_hi: [Biquad64::default(); 2],
+            mb_env: [0.0; 3], mb_gr: [0.0; 3],
+            guard_hpf: [Biquad64::default(); 2],
+            ex_lp: [0.0; 4], ex_hp: [0.0; 2],
+            vb_lp: [0.0; 4], vb_env: [0.0; 2], vb_hp: [0.0; 4], vb_out_lp: [0.0; 4],
+            air_hp: [0.0; 2], air_u: [0.0; 2], air_f: [0.0; 2],
+            glue_sc_hp: [0.0; 2], glue_env: 0.0, glue_gr: 0.0,
+            haas_l: vec![0.0; haas_len], haas_r: vec![0.0; haas_len], haas_pos: 0,
+            height_shelf: Biquad64::default(),
+            cf_shelf: Biquad64::default(), cf_lp: Biquad64::default(), cf_dl: vec![0.0; cf_len], cf_dr: vec![0.0; cf_len], cf_pos: 0,
+            hall: HallFdn::new(fs),
+            la_len, la_l: vec![0.0; la_len], la_r: vec![0.0; la_len], la_pk: vec![0.0; la_len], la_pos: 0, lim_gain: 1.0, lim_gs: 1.0,
+            tp_hist_l: [0.0; 16], tp_hist_r: [0.0; 16], tp_idx: 0, tp_coefs,
+            byp_l: vec![0.0; la_len], byp_r: vec![0.0; la_len], byp_pos: 0,
+            k1_pre: Biquad64::default(), k2_pre: Biquad64::default(), k1_post: Biquad64::default(), k2_post: Biquad64::default(),
+            lufs_acc_pre: 0.0, lufs_acc_post: 0.0, lufs_cnt: 0, lufs_n100: (fs * 0.1).round() as usize,
+            lufs_ring_pre: [0.0; 30], lufs_ring_post: [0.0; 30], lufs_rpos: 0, lufs_filled: 0,
+            lufs_hist_cnt: [0; 751], lufs_hist_sum: [0.0; 751],
+            lufs_m: -120.0, lufs_s: -120.0, lufs_i: -120.0, lufs_src_s: -120.0, auto_norm_db: 0.0,
+            dc_x1: [0.0; 2], dc_y1: [0.0; 2],
+            spec_bp: [Biquad64::default(); SPEC_BANDS], spec_env: [0.0; SPEC_BANDS],
+            fault_bypass: false,
+        };
+
+        let q_bw = SQRT_2 * 0.5;
+        eng.stem_lo[0].set(3, 220.0, 0.0, q_bw, fs);
+        eng.stem_lo[1].set(3, 220.0, 0.0, q_bw, fs);
+        eng.stem_lo[2].set(5, 4000.0, 0.0, q_bw, fs);
+        eng.stem_hi[0].set(4, 220.0, 0.0, q_bw, fs);
+        eng.stem_hi[1].set(4, 220.0, 0.0, q_bw, fs);
+        eng.stem_mid_lp[0].set(3, 4000.0, 0.0, q_bw, fs);
+        eng.stem_mid_lp[1].set(3, 4000.0, 0.0, q_bw, fs);
+        eng.stem_high_hp[0].set(4, 4000.0, 0.0, q_bw, fs);
+        eng.stem_high_hp[1].set(4, 4000.0, 0.0, q_bw, fs);
+        eng.stem_direct_ap[0].set(5, 220.0, 0.0, q_bw, fs);
+        eng.stem_direct_ap[1].set(5, 4000.0, 0.0, q_bw, fs);
+        eng.deess_sc.set(6, 6800.0, 0.0, 1.8, fs);
+        let spec_centers = [
+            32.0, 50.0, 80.0, 125.0, 200.0, 315.0, 500.0, 800.0,
+            1250.0, 2000.0, 3150.0, 5000.0, 8000.0, 10000.0, 12500.0, 16000.0,
+        ];
+        for (idx, &fc) in spec_centers.iter().enumerate() {
+            eng.spec_bp[idx].set(6, fc, 0.0, 2.4, fs);
+        }
+        eng.set_k_weighting();
+        let def = HanacxDspParams::default();
+        eng.update_params(&def);
+        eng
+    }
+
+    fn set_k_weighting(&mut self) {
+        let fs = self.fs;
+        let k1 = (PI * 1681.974450955533 / fs).tan();
+        let q1 = 0.7071752369554196;
+        let vh = 10.0_f64.powf(3.999843853973347 / 20.0);
+        let vb = vh.powf(0.4996667741545416);
+        let a0_1 = 1.0 + k1 / q1 + k1 * k1;
+        for f in [&mut self.k1_pre, &mut self.k1_post] {
+            f.b0 = (vh + vb * k1 / q1 + k1 * k1) / a0_1;
+            f.b1 = 2.0 * (k1 * k1 - vh) / a0_1;
+            f.b2 = (vh - vb * k1 / q1 + k1 * k1) / a0_1;
+            f.a1 = 2.0 * (k1 * k1 - 1.0) / a0_1;
+            f.a2 = (1.0 - k1 / q1 + k1 * k1) / a0_1;
+        }
+        let k2 = (PI * 38.13547087602444 / fs).tan();
+        let q2 = 0.5003270373238773;
+        let a0_2 = 1.0 + k2 / q2 + k2 * k2;
+        for f in [&mut self.k2_pre, &mut self.k2_post] {
+            f.b0 = 1.0; f.b1 = -2.0; f.b2 = 1.0;
+            f.a1 = 2.0 * (k2 * k2 - 1.0) / a0_2;
+            f.a2 = (1.0 - k2 / q2 + k2 * k2) / a0_2;
+        }
+    }
+
+    pub fn update_params(&mut self, p: &HanacxDspParams) {
+        self.params = *p;
+        let fs = self.fs;
+        self.mud.set(0, 280.0, -(p.mud_cut_db.abs() as f64), 1.65, fs);
+        let total_bass = p.bass_db as f64 + (p.bass_enhance_pct as f64 / 100.0) * 3.5;
+        self.bass.set(1, p.bass_freq as f64, total_bass, SQRT_2 * 0.5, fs);
+        self.mid.set(0, 1000.0, p.mid_db as f64, 1.1, fs);
+        self.treble.set(2, 10000.0, p.treble_db as f64, SQRT_2 * 0.5, fs);
+        self.clarity.set(0, 2800.0, p.clarity_db as f64, 1.25, fs);
+
+        let cnt = (p.peq_count as usize).min(MAX_PEQ_BANDS);
+        for i in 0..cnt {
+            let b = &p.peq_bands[i];
+            if b.enabled != 0 { self.peq[i].set(b.filter_type, b.fc as f64, b.gain_db as f64, b.q as f64, fs); }
+            else { self.peq[i].set(0, 1000.0, 0.0, 1.41, fs); }
+        }
+
+        if p.auto_preamp_on != 0 {
+            let mut max_boost = 0.0_f64;
+            let (lmin, lmax) = (20.0_f64.log10(), 20000.0_f64.log10());
+            for i in 0..=48 {
+                let f = 10.0_f64.powf(lmin + (i as f64 / 48.0) * (lmax - lmin));
+                let mut g = self.mud.mag_db(f, fs) + self.bass.mag_db(f, fs) + self.mid.mag_db(f, fs)
+                    + self.treble.mag_db(f, fs) + self.clarity.mag_db(f, fs);
+                for b in 0..cnt {
+                    if p.peq_bands[b].enabled != 0 { g += self.peq[b].mag_db(f, fs); }
+                }
+                if g > max_boost { max_boost = g; }
+            }
+            self.auto_preamp_db = if max_boost > 0.05 { -max_boost.min(18.0) } else { 0.0 };
+        } else {
+            self.auto_preamp_db = 0.0;
+        }
+
+        for i in 0..4 {
+            let db = &p.dyn_bands[i];
+            self.deq_sc[i].set(6, db.fc as f64, 0.0, (db.q as f64).max(0.7), fs);
+        }
+
+        let x1 = (p.mb_x1_hz as f64).clamp(60.0, 600.0);
+        let x2 = (p.mb_x2_hz as f64).clamp(1200.0, 10000.0);
+        let q_bw = SQRT_2 * 0.5;
+        self.mb_lo[0].set(3, x1, 0.0, q_bw, fs);
+        self.mb_lo[1].set(3, x1, 0.0, q_bw, fs);
+        self.mb_lo[2].set(5, x2, 0.0, q_bw, fs);
+        self.mb_up[0].set(4, x1, 0.0, q_bw, fs);
+        self.mb_up[1].set(4, x1, 0.0, q_bw, fs);
+        self.mb_md[0].set(3, x2, 0.0, q_bw, fs);
+        self.mb_md[1].set(3, x2, 0.0, q_bw, fs);
+        self.mb_hi[0].set(4, x2, 0.0, q_bw, fs);
+        self.mb_hi[1].set(4, x2, 0.0, q_bw, fs);
+
+        let g_hz = (p.speaker_guard_hz as f64).clamp(8.0, 200.0);
+        self.guard_hpf[0].set(4, g_hz, 0.0, q_bw, fs);
+        self.guard_hpf[1].set(4, g_hz, 0.0, q_bw, fs);
+
+        self.height_shelf.set(2, 6200.0, (p.height_pct as f64 * 0.025).clamp(0.0, 2.5), q_bw, fs);
+        let cf_c = 10.0_f64.powf(-(p.crossfeed_level_db as f64) / 20.0);
+        let cf_dir_db = 20.0 * (1.0 - cf_c).max(0.05).log10();
+        self.cf_shelf.set(1, p.crossfeed_fc as f64, cf_dir_db, q_bw, fs);
+        self.cf_lp.set(3, p.crossfeed_fc as f64, 0.0, q_bw, fs);
+    }
+
+    #[inline(always)]
+    fn tp_oversample_max(&mut self, l: f32, r: f32) -> f32 {
+        self.tp_idx = (self.tp_idx + 1) & 15;
+        self.tp_hist_l[self.tp_idx] = l;
+        self.tp_hist_r[self.tp_idx] = r;
+        let mut mx = l.abs().max(r.abs());
+        for q in 0..3 {
+            let cf = &self.tp_coefs[q];
+            let (mut sl, mut sr) = (0.0_f32, 0.0_f32);
+            for k in 0..16 {
+                let idx = (self.tp_idx + 1 + k) & 15;
+                sl += cf[k] * self.tp_hist_l[idx];
+                sr += cf[k] * self.tp_hist_r[idx];
+            }
+            mx = mx.max(sl.abs()).max(sr.abs());
+        }
+        mx
+    }
+
+    pub fn process_block(&mut self, buf: &mut [f32], frames: usize, out_tel: &mut [f32; TELEMETRY_LEN]) {
+        let p = self.params;
+        let fs = self.fs;
+        let bypassed = p.bypass != 0 || self.fault_bypass;
+
+        let any_solo = p.stems.iter().any(|s| s.solo != 0);
+        let stem_active = any_solo || p.stems.iter().any(|s| s.mute != 0 || s.gain_db.abs() > 0.05);
+        let stem_g: [f64; 4] = std::array::from_fn(|i| {
+            let s = &p.stems[i];
+            let audible = if any_solo { s.solo != 0 && s.mute == 0 } else { s.mute == 0 };
+            if audible { 10.0_f64.powf(s.gain_db as f64 / 20.0) } else { 0.0 }
+        });
+
+        let loud_comp_db = if !bypassed && p.loudness_match_on != 0 {
+            -((p.bass_db.max(0.0) * 0.35 + p.treble_db.max(0.0) * 0.25 + p.clarity_db.max(0.0) * 0.25).min(6.0) as f64)
+        } else { 0.0 };
+        let auto_norm_lin = if p.loud_auto_on != 0 { 10.0_f64.powf(self.auto_norm_db / 20.0) } else { 1.0 };
+        let trim_lin = 10.0_f64.powf((p.manual_trim_db as f64) / 20.0) * auto_norm_lin;
+        let pre_lin = if bypassed { 1.0 } else { 10.0_f64.powf((self.auto_preamp_db + loud_comp_db) / 20.0) };
+        let mon_lin = 10.0_f64.powf(p.monitor_gain_db as f64 / 20.0);
+
+        let peq_cnt = (p.peq_count as usize).min(MAX_PEQ_BANDS);
+        let w = (p.width_pct as f64) / 100.0;
+        let wn = if w > 1.0 { 1.0 / w.sqrt() } else { 1.0 };
+        let depth_att = 10.0_f64.powf((-1.2 * (p.depth_pct as f64 / 100.0).clamp(0.0, 1.0)) / 20.0);
+        let stage_samps = (((p.stage_pct as f64 / 100.0).clamp(0.0, 1.0) * 0.006) * fs).round() as usize;
+
+        let ex_g = (p.exciter_pct as f64 / 100.0) * 0.55;
+        let ex_a = 1.0 - (-2.0 * PI * (p.exciter_freq as f64) / fs).exp();
+        let ex_a2 = 1.0 - (-2.0 * PI * (p.exciter_freq as f64 * 150.0 / 110.0) / fs).exp();
+        let ex_bs = (p.exciter_warmth_pct as f64 / 100.0) * 0.15;
+        let ex_tb = (ex_bs * 5.0).tanh();
+
+        let vb_g = (p.vbass_pct as f64 / 100.0) * 1.6;
+        let vb_a = 1.0 - (-2.0 * PI * (p.vbass_freq as f64) / fs).exp();
+        let vb_h = 1.0 - (-2.0 * PI * (p.vbass_freq as f64 * 1.3) / fs).exp();
+        let vb_l = 1.0 - (-2.0 * PI * 450.0 / fs).exp();
+        let vb_ea = 1.0 - (-1.0 / (fs * 0.003)).exp();
+        let vb_er = 1.0 - (-1.0 / (fs * 0.080)).exp();
+        let vb_bi = (p.vbass_warmth_pct as f64 / 100.0) * 0.9;
+        let vb_bt = vb_bi.tanh();
+
+        let air_g = (p.air_pct as f64 / 100.0) * 1.2;
+        let air_a = 1.0 - (-2.0 * PI * 5000.0 / fs).exp();
+
+        let glue_on = p.glue_pct > 0.5;
+        let glue_th = -8.0 - (p.glue_pct as f64) * 0.16;
+        let glue_rat = 1.0 + (p.glue_pct as f64 / 100.0) * 2.5;
+        let glue_ea = 1.0 - (-1.0 / (fs * (p.glue_attack_ms as f64).max(1.0) / 1000.0)).exp();
+        let glue_er = 1.0 - (-1.0 / (fs * (p.glue_release_ms as f64).max(20.0) / 1000.0)).exp();
+        let glue_sa = 1.0 - (-2.0 * PI * (p.glue_sc_hz as f64) / fs).exp();
+        let glue_mix = p.glue_mix_pct as f64 / 100.0;
+        let glue_mk = 10.0_f64.powf(p.glue_makeup_db as f64 / 20.0);
+
+        let mb_active = p.mb_pct > 0.5 || p.mb_low_db.abs() > 0.05 || p.mb_mid_db.abs() > 0.05 || p.mb_high_db.abs() > 0.05;
+        let mb_rat = 1.0 + (p.mb_pct as f64) * 0.03;
+        let mb_trims = [
+            10.0_f64.powf(p.mb_low_db as f64 / 20.0),
+            10.0_f64.powf(p.mb_mid_db as f64 / 20.0),
+            10.0_f64.powf(p.mb_high_db as f64 / 20.0),
+        ];
+
+        let ceil = 10.0_f32.powf(p.limiter_ceil_db / 20.0);
+        let cd = if p.true_peak_on != 0 { ceil * 0.9772 } else { ceil };
+        let att_c = 1.0 - (-1.0 / (self.la_len as f32 * if p.true_peak_on != 0 { 0.18 } else { 0.33 })).exp();
+        let rel_ms = (p.adv_release_ms as f32).clamp(20.0, 400.0);
+        let rel_c = 1.0 - (-1.0 / (fs as f32 * rel_ms / 1000.0)).exp();
+        let rel_f = 1.0 - (-1.0 / (fs as f32 * (rel_ms * 0.3) / 1000.0)).exp();
+        let rel_s = 1.0 - (-1.0 / (fs as f32 * (rel_ms * 2.5) / 1000.0)).exp();
+        let gsa = 1.0 - (-1.0 / (fs as f32 * 0.4)).exp();
+
+        let cf_c = 10.0_f64.powf(-(p.crossfeed_level_db as f64) / 20.0);
+        let cf_samps = ((p.crossfeed_delay_us as f64 * 1e-6) * fs).round() as usize;
+
+        let (mut sum_pre, mut sum_post, mut sum_l, mut sum_r, mut sum_lr) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+        let mut min_lim_g = 1.0_f32;
+        let (mut sp_b, mut sp_m, mut sp_h) = (0.0_f64, 0.0_f64, 0.0_f64);
+
+        let dc_r = 1.0 - (2.0 * PI * 7.0 / fs).min(0.05);
+        for i in 0..frames {
+            let raw_in_l = if buf[i * 2].is_finite() { buf[i * 2] as f64 } else { 0.0 };
+            let raw_in_r = if buf[i * 2 + 1].is_finite() { buf[i * 2 + 1] as f64 } else { 0.0 };
+            let dc_l = raw_in_l - self.dc_x1[0] + dc_r * self.dc_y1[0];
+            self.dc_x1[0] = raw_in_l;
+            self.dc_y1[0] = dc_l;
+            let dc_r_out = raw_in_r - self.dc_x1[1] + dc_r * self.dc_y1[1];
+            self.dc_x1[1] = raw_in_r;
+            self.dc_y1[1] = dc_r_out;
+
+            let mut in_l = dc_l * trim_lin;
+            let mut in_r = dc_r_out * trim_lin;
+
+            if stem_active {
+                let (mut bl, mut br) = self.stem_lo[0].process(in_l, in_r);
+                (bl, br) = self.stem_lo[1].process(bl, br);
+                (bl, br) = self.stem_lo[2].process(bl, br);
+                let (mut ul, mut ur) = self.stem_hi[0].process(in_l, in_r);
+                (ul, ur) = self.stem_hi[1].process(ul, ur);
+                let (mut ml, mut mr) = self.stem_mid_lp[0].process(ul, ur);
+                (ml, mr) = self.stem_mid_lp[1].process(ml, mr);
+                let (mut hl, mut hr) = self.stem_high_hp[0].process(ul, ur);
+                (hl, hr) = self.stem_high_hp[1].process(hl, hr);
+                let mid_c = 0.5 * (ml + mr);
+                let side_s = 0.5 * (ml - mr);
+                in_l = bl * stem_g[2] + mid_c * stem_g[0] + side_s * stem_g[3] + hl * stem_g[1];
+                in_r = br * stem_g[2] + mid_c * stem_g[0] - side_s * stem_g[3] + hr * stem_g[1];
+            } else {
+                let (dl, dr) = self.stem_direct_ap[0].process(in_l, in_r);
+                let (dl, dr) = self.stem_direct_ap[1].process(dl, dr);
+                in_l = dl; in_r = dr;
+            }
+            sum_pre += in_l * in_l + in_r * in_r;
+
+            let kl = self.k2_pre.process_mono(self.k1_pre.process_mono(in_l))
+                + self.k2_pre.process_mono(self.k1_pre.process_mono(in_r));
+            self.lufs_acc_pre += kl * kl * 0.5;
+
+            let b_out_l = self.byp_l[self.byp_pos];
+            let b_out_r = self.byp_r[self.byp_pos];
+            self.byp_l[self.byp_pos] = in_l as f32;
+            self.byp_r[self.byp_pos] = in_r as f32;
+            self.byp_pos = (self.byp_pos + 1) % self.la_len;
+
+            let mut l = in_l * pre_lin;
+            let mut r = in_r * pre_lin;
+            (l, r) = self.mud.process(l, r);
+            (l, r) = self.bass.process(l, r);
+            (l, r) = self.mid.process(l, r);
+            (l, r) = self.treble.process(l, r);
+            for b in 0..peq_cnt { (l, r) = self.peq[b].process(l, r); }
+            (l, r) = self.clarity.process(l, r);
+
+            if p.deesser_on != 0 {
+                let sib = self.deess_sc.process_mono(0.5 * (l + r)).abs();
+                self.deess_env += (sib - self.deess_env) * if sib > self.deess_env { 0.015 } else { 0.002 };
+                let thr = 10.0_f64.powf(p.deesser_thresh_db as f64 / 20.0);
+                let tgt = if self.deess_env > thr {
+                    ((self.deess_env / thr).log10() * 20.0 * 0.6).min(p.deesser_depth_db as f64)
+                } else { 0.0 };
+                self.deess_gr += (tgt - self.deess_gr) * 0.01;
+                if (i & 15) == 0 { self.deess_eq.set(0, 6500.0, -self.deess_gr, 2.4, fs); }
+                (l, r) = self.deess_eq.process(l, r);
+            }
+
+            let mid_s = 0.5 * (l + r);
+            let side_s = 0.5 * (l - r) * w;
+            l = (mid_s + side_s) * wn;
+            r = (mid_s - side_s) * wn;
+            (l, r) = self.height_shelf.process(l, r);
+
+            let hn = self.haas_l.len();
+            let htap = (self.haas_pos + hn - stage_samps.min(hn - 1)) % hn;
+            let (hl_out, hr_out) = (self.haas_l[htap], self.haas_r[htap]);
+            self.haas_l[self.haas_pos] = l;
+            self.haas_r[self.haas_pos] = r;
+            self.haas_pos = (self.haas_pos + 1) % hn;
+            l = hl_out * depth_att;
+            r = hr_out * depth_att;
+
+            (l, r) = self.hall.process(l, r, &p, fs);
+
+            if p.crossfeed_on != 0 {
+                let (dl, dr) = self.cf_shelf.process(l, r);
+                let (cl, cr) = self.cf_lp.process(l, r);
+                let cfn = self.cf_dl.len();
+                let ctap = (self.cf_pos + cfn - cf_samps.min(cfn - 1)) % cfn;
+                let (c_from_r, c_from_l) = (self.cf_dr[ctap] * cf_c, self.cf_dl[ctap] * cf_c);
+                self.cf_dl[self.cf_pos] = cl;
+                self.cf_dr[self.cf_pos] = cr;
+                self.cf_pos = (self.cf_pos + 1) % cfn;
+                l = dl + c_from_r;
+                r = dr + c_from_l;
+            }
+
+            if mb_active {
+                let (mut l0, mut r0) = self.mb_lo[0].process(l, r);
+                (l0, r0) = self.mb_lo[1].process(l0, r0);
+                (l0, r0) = self.mb_lo[2].process(l0, r0);
+                let (mut ul, mut ur) = self.mb_up[0].process(l, r);
+                (ul, ur) = self.mb_up[1].process(ul, ur);
+                let (mut l1, mut r1) = self.mb_md[0].process(ul, ur);
+                (l1, r1) = self.mb_md[1].process(l1, r1);
+                let (mut l2, mut r2) = self.mb_hi[0].process(ul, ur);
+                (l2, r2) = self.mb_hi[1].process(l2, r2);
+
+                let bands_lr = [(l0, r0), (l1, r1), (l2, r2)];
+                let bases = [-15.0, -17.0, -21.0];
+                let mut g = [1.0; 3];
+                for k in 0..3 {
+                    let lv = bands_lr[k].0.abs().max(bands_lr[k].1.abs());
+                    let c = if lv > self.mb_env[k] { 0.002 } else { 0.0002 };
+                    self.mb_env[k] += (lv - self.mb_env[k]) * c;
+                    let over = 20.0 * (self.mb_env[k] + 1e-9).log10() - (bases[k] - p.mb_pct as f64 * 0.1 + p.mb_thresh_shift as f64);
+                    let gr = if over < -3.0 { 0.0 } else if over > 3.0 { over } else { (over + 3.0).powi(2) / 12.0 } * (1.0 - 1.0 / mb_rat);
+                    self.mb_gr[k] = gr;
+                    g[k] = 10.0_f64.powf(-gr / 20.0) * mb_trims[k];
+                }
+                l = l0 * g[0] + l1 * g[1] + l2 * g[2];
+                r = r0 * g[0] + r1 * g[1] + r2 * g[2];
+            }
+
+            if p.deq_master_on != 0 {
+                let mono = 0.5 * (l + r);
+                self.deq_lt += (mono * mono - self.deq_lt) * 0.00001;
+                let rel_off = if p.deq_rel_on != 0 { (10.0 * (self.deq_lt + 1e-12).log10() + 20.0).clamp(-15.0, 15.0) } else { 0.0 };
+                for b in 0..4 {
+                    let db = &p.dyn_bands[b];
+                    if db.enabled == 0 { continue; }
+                    let det = self.deq_sc[b].process_mono(mono).abs();
+                    self.deq_env[b] += (det - self.deq_env[b]) * if det > self.deq_env[b] { 0.005 } else { 0.0003 };
+                    let lvl = 20.0 * (self.deq_env[b] + 1e-9).log10();
+                    let th = db.thresh_db as f64 + rel_off;
+                    let over = if db.mode_below != 0 { th - lvl } else { lvl - th };
+                    let tgt = db.range_db as f64 * (over / 12.0).clamp(0.0, 1.0);
+                    self.deq_dg[b] += (tgt - self.deq_dg[b]) * 0.002;
+                    if (i & 15) == 0 { self.deq_eq[b].set(0, db.fc as f64, self.deq_dg[b], db.q as f64, fs); }
+                    (l, r) = self.deq_eq[b].process(l, r);
+                }
+            }
+
+            if p.speaker_guard_hz > 12.0 {
+                (l, r) = self.guard_hpf[0].process(l, r);
+                (l, r) = self.guard_hpf[1].process(l, r);
+            }
+
+            if ex_g > 0.0 {
+                for ch in 0..2 {
+                    let v = if ch == 0 { l } else { r };
+                    let o = ch * 2;
+                    self.ex_lp[o] += ex_a * (v - self.ex_lp[o]);
+                    self.ex_lp[o + 1] += ex_a * (self.ex_lp[o] - self.ex_lp[o + 1]);
+                    let h = (((self.ex_lp[o + 1] + ex_bs) * 5.0).tanh() - ex_tb) * 0.5;
+                    self.ex_hp[ch] += ex_a2 * (h - self.ex_hp[ch]);
+                    if ch == 0 { l += (h - self.ex_hp[0]) * ex_g; } else { r += (h - self.ex_hp[1]) * ex_g; }
+                }
+            }
+            if vb_g > 0.0 {
+                for ch in 0..2 {
+                    let v = if ch == 0 { l } else { r };
+                    let o = ch * 2;
+                    self.vb_lp[o] += vb_a * (v - self.vb_lp[o]);
+                    self.vb_lp[o + 1] += vb_a * (self.vb_lp[o] - self.vb_lp[o + 1]);
+                    let sb = self.vb_lp[o + 1];
+                    let ab = sb.abs();
+                    self.vb_env[ch] += (ab - self.vb_env[ch]) * if ab > self.vb_env[ch] { vb_ea } else { vb_er };
+                    let e = self.vb_env[ch];
+                    let y = ((3.0 * sb / (e + 0.002) + vb_bi).tanh() - vb_bt) * e;
+                    self.vb_hp[o] += vb_h * (y - self.vb_hp[o]);
+                    let h1 = y - self.vb_hp[o];
+                    self.vb_hp[o + 1] += vb_h * (h1 - self.vb_hp[o + 1]);
+                    let h2 = h1 - self.vb_hp[o + 1];
+                    self.vb_out_lp[o] += vb_l * (h2 - self.vb_out_lp[o]);
+                    self.vb_out_lp[o + 1] += vb_l * (self.vb_out_lp[o] - self.vb_out_lp[o + 1]);
+                    if ch == 0 { l += self.vb_out_lp[1] * vb_g; } else { r += self.vb_out_lp[3] * vb_g; }
+                }
+            }
+            if air_g > 0.0 {
+                for ch in 0..2 {
+                    let v = if ch == 0 { l } else { r };
+                    self.air_hp[ch] += air_a * (v - self.air_hp[ch]);
+                    let hv = v - self.air_hp[ch];
+                    let u = hv * 4.0;
+                    let u1 = self.air_u[ch];
+                    let fu = ln_cosh_safe(u);
+                    let d = u - u1;
+                    let y = if d.abs() < 1e-5 { ((u + u1) * 0.5).tanh() } else { (fu - self.air_f[ch]) / d };
+                    self.air_u[ch] = u;
+                    self.air_f[ch] = fu;
+                    let add = (y * 0.25 - (hv + u1 * 0.25) * 0.5) * air_g;
+                    if ch == 0 { l += add; } else { r += add; }
+                }
+            }
+            if glue_on {
+                self.glue_sc_hp[0] += glue_sa * (l - self.glue_sc_hp[0]);
+                self.glue_sc_hp[1] += glue_sa * (r - self.glue_sc_hp[1]);
+                let lv = (l - self.glue_sc_hp[0]).abs().max((r - self.glue_sc_hp[1]).abs());
+                self.glue_env += (lv - self.glue_env) * if lv > self.glue_env { glue_ea } else { glue_er };
+                let ov = 20.0 * (self.glue_env + 1e-9).log10() - glue_th;
+                let gr = if ov < -3.0 { 0.0 } else if ov > 3.0 { ov } else { (ov + 3.0).powi(2) / 12.0 } * (1.0 - 1.0 / glue_rat);
+                self.glue_gr = gr;
+                let gd = (1.0 + (10.0_f64.powf(-gr / 20.0) - 1.0) * glue_mix) * glue_mk;
+                l *= gd; r *= gd;
+            }
+
+            let (mut v0, mut v1) = (l as f32, r as f32);
+            if p.limiter_on != 0 && p.lim_clip_pct > 0.5 {
+                let th = ceil * (1.0 - 0.5 * (p.lim_clip_pct / 100.0));
+                let rg = ceil - th;
+                if v0.abs() > th { v0 = v0.signum() * (th + rg * ((v0.abs() - th) / rg).tanh()); }
+                if v1.abs() > th { v1 = v1.signum() * (th + rg * ((v1.abs() - th) / rg).tanh()); }
+            }
+
+            let wi = self.la_pos;
+            let (dl, dr) = (self.la_l[wi], self.la_r[wi]);
+            self.la_l[wi] = v0;
+            self.la_r[wi] = v1;
+            self.la_pk[wi] = if p.true_peak_on != 0 { self.tp_oversample_max(v0, v1) } else { v0.abs().max(v1.abs()) };
+            self.la_pos = (wi + 1) % self.la_len;
+
+            let mut win_max = 0.0_f32;
+            for &pk in &self.la_pk { if pk > win_max { win_max = pk; } }
+            let tg = if p.limiter_on != 0 && win_max > cd { cd / win_max } else { 1.0 };
+            let rce = if p.lim_adaptive != 0 {
+                self.lim_gs += (self.lim_gain - self.lim_gs) * gsa;
+                let dep = ((1.0 - self.lim_gs) / 0.25).clamp(0.0, 1.0);
+                rel_f + (rel_s - rel_f) * dep
+            } else { rel_c };
+            self.lim_gain += (tg - self.lim_gain) * if tg < self.lim_gain { att_c } else { rce };
+            if self.lim_gain < min_lim_g { min_lim_g = self.lim_gain; }
+
+            let dsp_l = (dl * self.lim_gain).clamp(-ceil, ceil) as f64;
+            let dsp_r = (dr * self.lim_gain).clamp(-ceil, ceil) as f64;
+            let final_l = if bypassed { b_out_l as f64 } else { dsp_l } * mon_lin;
+            let final_r = if bypassed { b_out_r as f64 } else { dsp_r } * mon_lin;
+
+            buf[i * 2] = final_l as f32;
+            buf[i * 2 + 1] = final_r as f32;
+
+            sum_post += final_l * final_l + final_r * final_r;
+            sum_l += final_l * final_l;
+            sum_r += final_r * final_r;
+            sum_lr += final_l * final_r;
+
+            let kp = self.k2_post.process_mono(self.k1_post.process_mono(final_l))
+                + self.k2_post.process_mono(self.k1_post.process_mono(final_r));
+            self.lufs_acc_post += kp * kp * 0.5;
+            self.lufs_cnt += 1;
+            if self.lufs_cnt >= self.lufs_n100 { self.step_lufs_100ms(); }
+
+            let mono_out = 0.5 * (final_l + final_r);
+            sp_b += self.vb_lp[1].abs();
+            sp_h += self.air_hp[0].abs();
+            sp_m += (mono_out - self.vb_lp[1] - self.air_hp[0]).abs();
+            for s in 0..SPEC_BANDS {
+                let bp = self.spec_bp[s].process_mono(mono_out).abs();
+                let c = if bp > self.spec_env[s] { 0.015 } else { 0.0008 };
+                self.spec_env[s] += (bp - self.spec_env[s]) * c;
+            }
+        }
+
+        for f in [&mut self.mud, &mut self.bass, &mut self.mid, &mut self.treble, &mut self.clarity] { f.flush(); }
+        for b in 0..peq_cnt { self.peq[b].flush(); }
+        for s in 0..SPEC_BANDS { self.spec_bp[s].flush(); }
+
+        let n2 = (frames.max(1) * 2) as f64;
+        out_tel[0] = (10.0 * (sum_pre / n2 + 1e-12).log10()) as f32;
+        out_tel[1] = (10.0 * (sum_post / n2 + 1e-12).log10()) as f32;
+        out_tel[2] = -20.0 * (min_lim_g + 1e-6).log10();
+        out_tel[3] = self.deess_gr as f32;
+        out_tel[4] = self.glue_gr as f32;
+        out_tel[5] = self.lufs_m;
+        out_tel[6] = self.lufs_s;
+        out_tel[7] = self.lufs_i;
+        out_tel[8] = (sum_lr / (sum_l * sum_r + 1e-24).sqrt()).clamp(-1.0, 1.0) as f32;
+        out_tel[9] = (10.0 * (sum_l / frames.max(1) as f64 + 1e-12).log10()) as f32;
+        out_tel[10] = (10.0 * (sum_r / frames.max(1) as f64 + 1e-12).log10()) as f32;
+        out_tel[11] = ((sp_b / frames.max(1) as f64) * 3.0).clamp(0.0, 1.0) as f32;
+        out_tel[12] = ((sp_m / frames.max(1) as f64) * 3.0).clamp(0.0, 1.0) as f32;
+        out_tel[13] = ((sp_h / frames.max(1) as f64) * 4.0).clamp(0.0, 1.0) as f32;
+        out_tel[14] = self.auto_preamp_db as f32;
+        out_tel[15] = if self.fault_bypass { 1.0 } else { 0.0 };
+
+        let (lmin, lmax) = (20.0_f64.log10(), 20000.0_f64.log10());
+        for i in 0..32 {
+            let f = 10.0_f64.powf(lmin + (i as f64 / 31.0) * (lmax - lmin));
+            let mut g = self.mud.mag_db(f, fs) + self.bass.mag_db(f, fs) + self.mid.mag_db(f, fs)
+                + self.treble.mag_db(f, fs) + self.clarity.mag_db(f, fs);
+            for b in 0..peq_cnt {
+                if p.peq_bands[b].enabled != 0 { g += self.peq[b].mag_db(f, fs); }
+            }
+            out_tel[16 + i] = g as f32;
+        }
+        for s in 0..SPEC_BANDS {
+            let db = 20.0 * (self.spec_env[s] * 3.2 + 1e-6).log10();
+            out_tel[48 + s] = ((db + 54.0) / 54.0).clamp(0.0, 1.0) as f32;
+        }
+    }
+
+    fn step_lufs_100ms(&mut self) {
+        let n = self.lufs_cnt.max(1) as f64;
+        let e_pre = self.lufs_acc_pre / n;
+        let e_post = self.lufs_acc_post / n;
+        self.lufs_acc_pre = 0.0; self.lufs_acc_post = 0.0; self.lufs_cnt = 0;
+
+        self.lufs_ring_pre[self.lufs_rpos] = e_pre;
+        self.lufs_ring_post[self.lufs_rpos] = e_post;
+        self.lufs_rpos = (self.lufs_rpos + 1) % 30;
+        if self.lufs_filled < 30 { self.lufs_filled += 1; }
+
+        let lu = |e: f64| if e > 1e-12 { (-0.691 + 10.0 * e.log10()) as f32 } else { -120.0 };
+        let f = self.lufs_filled;
+        let m4 = f.min(4);
+        let (mut sm, mut ss, mut sp) = (0.0, 0.0, 0.0);
+        for j in 0..m4 { sm += self.lufs_ring_post[(self.lufs_rpos + 59 - j) % 30]; }
+        for j in 0..f {
+            let idx = (self.lufs_rpos + 59 - j) % 30;
+            ss += self.lufs_ring_post[idx]; sp += self.lufs_ring_pre[idx];
+        }
+        let em = sm / m4 as f64;
+        self.lufs_m = lu(em);
+        self.lufs_s = lu(ss / f as f64);
+        self.lufs_src_s = lu(sp / f as f64);
+
+        if f >= 4 {
+            let l_m = lu(em) as f64;
+            if l_m > -70.0 {
+                let bi = (((l_m + 70.0) * 10.0).floor() as usize).min(750);
+                self.lufs_hist_cnt[bi] += 1; self.lufs_hist_sum[bi] += em;
+            }
+        }
+        let (mut c1, mut s1) = (0_u32, 0.0_f64);
+        for i in 0..751 { c1 += self.lufs_hist_cnt[i]; s1 += self.lufs_hist_sum[i]; }
+        if c1 > 0 {
+            let g_rel = (-0.691 + 10.0 * (s1 / c1 as f64).log10()) - 10.0;
+            let gi = (((g_rel + 70.0) * 10.0).ceil() as isize).clamp(0, 750) as usize;
+            let (mut c2, mut s2) = (0_u32, 0.0_f64);
+            for i in gi..751 { c2 += self.lufs_hist_cnt[i]; s2 += self.lufs_hist_sum[i]; }
+            if c2 > 0 { self.lufs_i = lu(s2 / c2 as f64); }
+        }
+        if self.params.loud_auto_on != 0 && self.lufs_src_s > -65.0 {
+            let want = (self.params.loud_target_lufs - self.lufs_src_s) as f64;
+            let target_db = want.clamp(-24.0, self.params.loud_max_boost_db as f64);
+            self.auto_norm_db += (target_db - self.auto_norm_db) * 0.1;
+        } else {
+            self.auto_norm_db *= 0.85;
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn hanacx_create(sample_rate: u32) -> *mut HanacxEngine {
+    Box::into_raw(Box::new(HanacxEngine::new(sample_rate)))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn hanacx_destroy(ptr: *mut HanacxEngine) {
+    if !ptr.is_null() { drop(Box::from_raw(ptr)); }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn hanacx_set_params(ptr: *mut HanacxEngine, p: *const HanacxDspParams) {
+    if !ptr.is_null() && !p.is_null() { (*ptr).update_params(&*p); }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn hanacx_process(ptr: *mut HanacxEngine, interleaved: *mut f32, frames: u32, out_tel: *mut f32) {
+    if ptr.is_null() || interleaved.is_null() || out_tel.is_null() { return; }
+    let slice = std::slice::from_raw_parts_mut(interleaved, (frames as usize) * 2);
+    let tel = &mut *(out_tel as *mut [f32; TELEMETRY_LEN]);
+    (*ptr).process_block(slice, frames as usize, tel);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn hanacx_rearm(ptr: *mut HanacxEngine) {
+    if !ptr.is_null() { (*ptr).fault_bypass = false; }
+}
