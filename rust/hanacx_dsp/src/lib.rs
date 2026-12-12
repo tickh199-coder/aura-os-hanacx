@@ -152,6 +152,10 @@ impl Default for HanacxDspParams {
 struct Biquad64 {
     b0: f64, b1: f64, b2: f64, a1: f64, a2: f64,
     z1_l: f64, z2_l: f64, z1_r: f64, z2_r: f64,
+    // Target coefficients: set() only moves the targets and process() glides to them (~4 ms),
+    // so dragging a PEQ node or a tone knob never produces zipper noise / clicks.
+    tb0: f64, tb1: f64, tb2: f64, ta1: f64, ta2: f64,
+    init: bool, moving: bool,
 }
 
 impl Biquad64 {
@@ -165,7 +169,7 @@ impl Biquad64 {
         let alpha = sw / (2.0 * q);
         let (b0, b1, b2, a0, a1, a2) = match ftype {
             1 => {
-                let beta = a.sqrt() * (sw / SQRT_2);
+                let beta = 2.0 * a.sqrt() * alpha;
                 (
                     a * ((a + 1.0) - (a - 1.0) * cw + beta),
                     2.0 * a * ((a - 1.0) - (a + 1.0) * cw),
@@ -176,7 +180,7 @@ impl Biquad64 {
                 )
             }
             2 => {
-                let beta = a.sqrt() * (sw / SQRT_2);
+                let beta = 2.0 * a.sqrt() * alpha;
                 (
                     a * ((a + 1.0) + (a - 1.0) * cw + beta),
                     -2.0 * a * ((a - 1.0) + (a + 1.0) * cw),
@@ -192,18 +196,44 @@ impl Biquad64 {
             6 => (alpha, 0.0, -alpha, 1.0 + alpha, -2.0 * cw, 1.0 - alpha),
             _ => {
                 if gain_db.abs() < 0.01 {
-                    self.b0 = 1.0; self.b1 = 0.0; self.b2 = 0.0; self.a1 = 0.0; self.a2 = 0.0;
+                    self.apply(1.0, 0.0, 0.0, 0.0, 0.0);
                     return;
                 }
                 (1.0 + alpha * a, -2.0 * cw, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * cw, 1.0 - alpha / a)
             }
         };
-        self.b0 = b0 / a0; self.b1 = b1 / a0; self.b2 = b2 / a0;
-        self.a1 = a1 / a0; self.a2 = a2 / a0;
+        self.apply(b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0);
+    }
+
+    fn apply(&mut self, b0: f64, b1: f64, b2: f64, a1: f64, a2: f64) {
+        self.tb0 = b0; self.tb1 = b1; self.tb2 = b2; self.ta1 = a1; self.ta2 = a2;
+        if !self.init {
+            self.b0 = b0; self.b1 = b1; self.b2 = b2; self.a1 = a1; self.a2 = a2;
+            self.init = true;
+            self.moving = false;
+        } else {
+            self.moving = true;
+        }
+    }
+
+    #[inline(always)]
+    fn glide(&mut self) {
+        const K: f64 = 0.004;
+        self.b0 += (self.tb0 - self.b0) * K;
+        self.b1 += (self.tb1 - self.b1) * K;
+        self.b2 += (self.tb2 - self.b2) * K;
+        self.a1 += (self.ta1 - self.a1) * K;
+        self.a2 += (self.ta2 - self.a2) * K;
+        if (self.tb0 - self.b0).abs() + (self.tb1 - self.b1).abs() + (self.tb2 - self.b2).abs()
+            + (self.ta1 - self.a1).abs() + (self.ta2 - self.a2).abs() < 1e-9 {
+            self.b0 = self.tb0; self.b1 = self.tb1; self.b2 = self.tb2; self.a1 = self.ta1; self.a2 = self.ta2;
+            self.moving = false;
+        }
     }
 
     #[inline(always)]
     fn process(&mut self, l: f64, r: f64) -> (f64, f64) {
+        if self.moving { self.glide(); }
         let yl = self.b0 * l + self.z1_l;
         self.z1_l = self.b1 * l - self.a1 * yl + self.z2_l;
         self.z2_l = self.b2 * l - self.a2 * yl;
@@ -215,6 +245,7 @@ impl Biquad64 {
 
     #[inline(always)]
     fn process_mono(&mut self, x: f64) -> f64 {
+        if self.moving { self.glide(); }
         let y = self.b0 * x + self.z1_l;
         self.z1_l = self.b1 * x - self.a1 * y + self.z2_l;
         self.z2_l = self.b2 * x - self.a2 * y;
@@ -231,10 +262,10 @@ impl Biquad64 {
         let w = 2.0 * PI * freq_hz.clamp(10.0, fs * 0.49) / fs;
         let (cw, sw) = (w.cos(), w.sin());
         let (c2, s2) = ((2.0 * w).cos(), (2.0 * w).sin());
-        let nr = self.b0 + self.b1 * cw + self.b2 * c2;
-        let ni = -(self.b1 * sw + self.b2 * s2);
-        let dr = 1.0 + self.a1 * cw + self.a2 * c2;
-        let di = -(self.a1 * sw + self.a2 * s2);
+        let nr = self.tb0 + self.tb1 * cw + self.tb2 * c2;
+        let ni = -(self.tb1 * sw + self.tb2 * s2);
+        let dr = 1.0 + self.ta1 * cw + self.ta2 * c2;
+        let di = -(self.ta1 * sw + self.ta2 * s2);
         10.0 * ((nr * nr + ni * ni) / (dr * dr + di * di).max(1e-18)).log10()
     }
 }
@@ -669,9 +700,9 @@ impl HanacxEngine {
             }
             sum_pre += in_l * in_l + in_r * in_r;
 
-            let kl = self.k2_pre.process_mono(self.k1_pre.process_mono(in_l))
-                + self.k2_pre.process_mono(self.k1_pre.process_mono(in_r));
-            self.lufs_acc_pre += kl * kl * 0.5;
+            let (k1l, k1r) = self.k1_pre.process(in_l, in_r);
+            let (kl, kr) = self.k2_pre.process(k1l, k1r);
+            self.lufs_acc_pre += kl * kl + kr * kr;
 
             let b_out_l = self.byp_l[self.byp_pos];
             let b_out_r = self.byp_r[self.byp_pos];
@@ -886,9 +917,9 @@ impl HanacxEngine {
             sum_r += final_r * final_r;
             sum_lr += final_l * final_r;
 
-            let kp = self.k2_post.process_mono(self.k1_post.process_mono(final_l))
-                + self.k2_post.process_mono(self.k1_post.process_mono(final_r));
-            self.lufs_acc_post += kp * kp * 0.5;
+            let (p1l, p1r) = self.k1_post.process(final_l, final_r);
+            let (pl, pr) = self.k2_post.process(p1l, p1r);
+            self.lufs_acc_post += pl * pl + pr * pr;
             self.lufs_cnt += 1;
             if self.lufs_cnt >= self.lufs_n100 { self.step_lufs_100ms(); }
 
@@ -1028,6 +1059,7 @@ pub unsafe extern "C" fn hanacx_set_params(ptr: *mut HanacxEngine, p: *const Han
 #[no_mangle]
 pub unsafe extern "C" fn hanacx_process(ptr: *mut HanacxEngine, interleaved: *mut f32, frames: u32, out_tel: *mut f32) {
     if ptr.is_null() || interleaved.is_null() || out_tel.is_null() { return; }
+    enable_flush_to_zero();
     let slice = std::slice::from_raw_parts_mut(interleaved, (frames as usize) * 2);
     let tel = &mut *(out_tel as *mut [f32; TELEMETRY_LEN]);
     (*ptr).process_block(slice, frames as usize, tel);
@@ -1036,4 +1068,122 @@ pub unsafe extern "C" fn hanacx_process(ptr: *mut HanacxEngine, interleaved: *mu
 #[no_mangle]
 pub unsafe extern "C" fn hanacx_rearm(ptr: *mut HanacxEngine) {
     if !ptr.is_null() { (*ptr).fault_bypass = false; }
+}
+
+
+/// Denormals cost ~100x on ARM/x86 and show up as CPU spikes (xruns -> crackle) when music pauses or a
+/// reverb/filter tail decays. Flush them to zero for this thread (idempotent, a couple of cycles).
+#[inline]
+fn enable_flush_to_zero() {
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        let mut fpcr: u64;
+        std::arch::asm!("mrs {}, fpcr", out(reg) fpcr, options(nomem, nostack));
+        if fpcr & (1 << 24) == 0 {
+            fpcr |= 1 << 24;
+            std::arch::asm!("msr fpcr, {}", in(reg) fpcr, options(nomem, nostack));
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        #[allow(deprecated)]
+        {
+            let m = std::arch::x86_64::_mm_getcsr();
+            std::arch::x86_64::_mm_setcsr(m | 0x8040);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FS: f64 = 48000.0;
+
+    fn measure_db(b: &mut Biquad64, f: f64) -> f64 {
+        let n = 48000usize;
+        let (mut s_in, mut s_out) = (0.0, 0.0);
+        for i in 0..n {
+            let x = (2.0 * PI * f * i as f64 / FS).sin();
+            let (y, _) = b.process(x, x);
+            if i > n / 2 { s_in += x * x; s_out += y * y; }
+        }
+        10.0 * (s_out / s_in).log10()
+    }
+
+    #[test]
+    fn shelf_matches_rbj_s1_reference() {
+        // Low shelf +6 dB @200 Hz, Q=1/sqrt2 (Web Audio / S=1): +6 dB far below, 0 dB far above, +3 dB at fc.
+        let mut b = Biquad64::default();
+        b.set(1, 200.0, 6.0, SQRT_2 * 0.5, FS);
+        assert!((b.mag_db(20.0, FS) - 6.0).abs() < 0.15, "LF {}", b.mag_db(20.0, FS));
+        assert!(b.mag_db(8000.0, FS).abs() < 0.15, "HF {}", b.mag_db(8000.0, FS));
+        assert!((b.mag_db(200.0, FS) - 3.0).abs() < 0.1, "fc {}", b.mag_db(200.0, FS));
+        let mut h = Biquad64::default();
+        h.set(2, 6000.0, -5.0, SQRT_2 * 0.5, FS);
+        assert!((h.mag_db(200.0, FS)).abs() < 0.15);
+        assert!((h.mag_db(6000.0, FS) + 2.5).abs() < 0.1, "hs fc {}", h.mag_db(6000.0, FS));
+    }
+
+    #[test]
+    fn mag_db_matches_measured_response() {
+        for (t, fc, g, q) in [(0u32, 1000.0, 9.0, 3.8), (0, 6500.0, -7.0, 1.4), (1, 120.0, 5.0, 0.7071), (2, 9000.0, 4.0, 0.7071), (3, 8000.0, 0.0, 0.7071), (4, 80.0, 0.0, 0.7071)] {
+            let mut b = Biquad64::default();
+            b.set(t, fc, g, q, FS);
+            for f in [60.0, 250.0, 1000.0, 3000.0, 7000.0, 15000.0] {
+                let mut m = b; m.z1_l = 0.0; m.z2_l = 0.0; m.z1_r = 0.0; m.z2_r = 0.0;
+                let meas = measure_db(&mut m, f);
+                assert!((meas - b.mag_db(f, FS)).abs() < 0.05, "type {t} fc {fc} @ {f}: measured {meas} vs {}", b.mag_db(f, FS));
+            }
+        }
+    }
+
+    #[test]
+    fn coefficient_glide_converges_and_is_click_free() {
+        let mut b = Biquad64::default();
+        b.set(0, 1000.0, 0.0, 1.0, FS);
+        let mut prev = 0.0;
+        let mut max_jump: f64 = 0.0;
+        for i in 0..48000 {
+            if i == 2000 { b.set(0, 1000.0, 12.0, 1.0, FS); }
+            let x = 0.3 * (2.0 * PI * 200.0 * i as f64 / FS).sin();
+            let (y, _) = b.process(x, x);
+            if i > 1 { max_jump = max_jump.max((y - prev).abs()); }
+            prev = y;
+        }
+        assert!(!b.moving, "must settle on the target");
+        assert!((b.b0 - b.tb0).abs() < 1e-9);
+        assert!(max_jump < 0.2, "click: {max_jump}");
+    }
+
+    #[test]
+    fn stereo_k_weighting_channels_are_independent() {
+        let mut a = Biquad64::default(); a.set(2, 1681.0, 4.0, 0.7071, FS);
+        let mut b = a;
+        let mut m = Biquad64::default(); m.set(2, 1681.0, 4.0, 0.7071, FS);
+        for i in 0..2000 {
+            let x = (i as f64 * 0.05).sin();
+            let (yl, yr) = a.process(x, 0.0);
+            let ym = m.process_mono(x);
+            assert!((yl - ym).abs() < 1e-12 && yr.abs() < 1e-12);
+            let _ = b.process(x, x);
+        }
+    }
+
+    #[test]
+    fn engine_runs_and_reports_loudness_for_a_1khz_tone() {
+        let mut e = HanacxEngine::new(48000);
+        let mut buf = vec![0.0f32; 2 * 480];
+        let mut tel = [0.0f32; TELEMETRY_LEN];
+        for blk in 0..400 {
+            for i in 0..480 {
+                let t = (blk * 480 + i) as f64 / FS;
+                let v = (0.1 * (2.0 * PI * 1000.0 * t).sin()) as f32;
+                buf[2 * i] = v; buf[2 * i + 1] = v;
+            }
+            e.process_block(&mut buf, 480, &mut tel);
+        }
+        assert!(tel.iter().all(|v| v.is_finite()));
+        assert!(buf.iter().all(|v| v.is_finite() && v.abs() < 1.0));
+    }
 }

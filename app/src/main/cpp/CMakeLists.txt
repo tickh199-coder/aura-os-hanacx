@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(aura_audio LANGUAGES CXX)
 
+# C++26 (clang from NDK r27+ understands -std=c++2c; CMake 3.22 has no CXX_STANDARD 26, so set the flag directly).
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -29,5 +30,7 @@ add_library(hanacx_dsp STATIC IMPORTED)
 set_target_properties(hanacx_dsp PROPERTIES IMPORTED_LOCATION "${RUST_LIB_PATH}")
 
 add_library(aura_audio SHARED audio_engine.cpp)
-target_compile_options(aura_audio PRIVATE -std=c++26 -O3 -ffast-math -Wall -Wextra)
+target_include_directories(aura_audio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# NOTE: no -ffast-math. It lets the compiler delete std::isfinite()/NaN checks, which guard the DSP against bad UI values.
+target_compile_options(aura_audio PRIVATE -std=c++2c -O3 -fno-math-errno -Wall -Wextra)
 target_link_libraries(aura_audio PRIVATE oboe hanacx_dsp android log)

@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -63,38 +64,18 @@ fun SoundLabScreen(
 ) {
     var presetCategory by remember { mutableStateOf("all") }
     var selectedDynBand by remember { mutableIntStateOf(0) }
+    // True response of the chain the engine actually runs (see PeqMath): smooth, log-spaced, independent of audio state.
+    val liveCurve = remember(dsp, routeInfo.sampleRateHz) { PeqMath.response(dsp, 192, routeInfo.sampleRateHz.toDouble()) }
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(vertical = 12.dp)
     ) {
         // 1. Live 6-Node Signal Flow Architecture Strip
-        item {
-            SignalFlowStripCard(
-                dsp = dsp,
-                routeInfo = routeInfo,
-                telemetry = telemetry,
-                isPlaying = isPlaying,
-                captureActive = captureActive,
-                tokens = tokens,
-                alpha = alpha
-            )
-        }
+        
 
         // 2. Pro Telemetry & Hold-to-Listen A/B Bar
-        item {
-            MasterMeteringAndAbCard(
-                dsp = dsp,
-                telemetry = telemetry,
-                abLoudnessMatch = abLoudnessMatch,
-                abHolding = abHolding,
-                tokens = tokens,
-                alpha = alpha,
-                onToggleAutoLoud = { onUpdateDsp(dsp.copy(loudAutoOn = it)) },
-                onToggleAbLoudness = onToggleAbLoudness,
-                onAbHoldChange = onAbHoldChange
-            )
-        }
+        
 
         // 3. Sound Lab 6 Compact Sub-Mode Switcher (R106 Compact Style)
         item {
@@ -106,14 +87,14 @@ fun SoundLabScreen(
                             val bg by animateColorAsState(if (sel) tokens.accent else tokens.elevated, tween(180), label = "lmBg")
                             val fg by animateColorAsState(if (sel) tokens.accentFg else tokens.textSecondary, tween(180), label = "lmFg")
                             Box(
-                                Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
+                                Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(10.dp))
                                     .background(bg)
-                                    .border(1.dp, if (sel) tokens.accent else tokens.hairline, RoundedCornerShape(9.dp))
+                                    .border(1.dp, if (sel) tokens.accent else tokens.hairline, RoundedCornerShape(10.dp))
                                     .clickable { onModeChange(m) }
-                                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                                    .padding(horizontal = 4.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(m.label, color = fg, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(m.label, color = fg, fontSize = 10.5.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                             }
                         }
                     }
@@ -136,7 +117,7 @@ fun SoundLabScreen(
                             AnalyzerContainerCard(
                                 dsp = dsp,
                                 analyzerMode = analyzerMode,
-                                eqCurve = eqCurve,
+                                eqCurve = liveCurve,
                                 spectrum64 = spectrum64,
                                 scopeXy32 = scopeXy32,
                                 selectedPeq = selectedPeq,
@@ -165,6 +146,19 @@ fun SoundLabScreen(
                                 Box(Modifier.weight(1f)) { AuraRotaryKnob("Room", dsp.roomMixPct, 0f, 100f, 0f, "%", "8-FDN", tokens) { onUpdateDsp(dsp.copy(roomMixPct = it)) } }
                             }
 
+                            Collapsible("A/B Compare · เทียบต้นฉบับ", tokens, alpha) {
+MasterMeteringAndAbCard(
+                dsp = dsp,
+                telemetry = telemetry,
+                abLoudnessMatch = abLoudnessMatch,
+                abHolding = abHolding,
+                tokens = tokens,
+                alpha = alpha,
+                onToggleAutoLoud = { onUpdateDsp(dsp.copy(loudAutoOn = it)) },
+                onToggleAbLoudness = onToggleAbLoudness,
+                onAbHoldChange = onAbHoldChange
+            )
+}
                             PresetBrowserCard(
                                 activePreset = activePreset,
                                 userPresets = userPresets,
@@ -179,12 +173,24 @@ fun SoundLabScreen(
                                 onDeleteUserPreset = onDeleteUserPreset,
                                 onOpenAutoEq = onOpenAutoEq
                             )
+                            QuickKnobs(dsp, tokens, alpha, onUpdateDsp)
+                            Collapsible("Signal Flow · สายประมวลผล", tokens, alpha) {
+SignalFlowStripCard(
+                dsp = dsp,
+                routeInfo = routeInfo,
+                telemetry = telemetry,
+                isPlaying = isPlaying,
+                captureActive = captureActive,
+                tokens = tokens,
+                alpha = alpha
+            )
+}
                         }
 
                         LabMode.TONE -> {
                             ToneAnd32PeqSection(
                                 dsp = dsp,
-                                eqCurve = eqCurve,
+                                eqCurve = liveCurve,
                                 spectrum64 = spectrum64,
                                 selectedPeq = selectedPeq,
                                 graphLocked = graphLocked,
@@ -270,8 +276,9 @@ private fun SignalFlowStripCard(
         Triple("06 ${routeInfo.routeKind}", "${routeInfo.sampleRateHz / 1000}kHz", routeInfo.sharingModeLabel().isNotEmpty())
     )
     AuraGlassCard(tokens = tokens, alpha = alpha, paddingValues = PaddingValues(12.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("SIGNAL ARCHITECTURE · REALTIME", color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("SIGNAL ARCHITECTURE · REALTIME", color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 "${routeInfo.routeName} • ${"%.1f".format(routeInfo.latencyMs)} ms",
                 color = tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold,
@@ -288,8 +295,8 @@ private fun SignalFlowStripCard(
                             .padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(title, color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(if (active) Color(0xFF34D399) else tokens.textMuted))
+                            Text(title, color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                            Box(Modifier.padding(start = 4.dp).size(6.dp).clip(CircleShape).background(if (active) Color(0xFF34D399) else tokens.textMuted))
                         }
                         Text(sub, color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -315,18 +322,23 @@ private fun MasterMeteringAndAbCard(
     onAbHoldChange: (Boolean) -> Unit
 ) {
     AuraGlassCard(tokens = tokens, alpha = alpha, activeGlow = abHolding, paddingValues = PaddingValues(14.dp)) {
+        AuraSectionTitle("LUFS · ITU-R BS.1770-4 & PEAK", null, tokens)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            AuraSectionTitle("LUFS · ITU-R BS.1770-4 & PEAK", "Preamp ${"%.1f".format(telemetry.preAmpDb)} dB · Norm ${"%+.1f".format(telemetry.autoNormDb)} dB", tokens)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Auto-LUFS", color = tokens.textSecondary, fontSize = 11.sp)
-                Switch(checked = dsp.loudAutoOn, onCheckedChange = onToggleAutoLoud)
+            Text(
+                "Preamp ${"%.1f".format(telemetry.preAmpDb)} dB · Norm ${"%+.1f".format(telemetry.autoNormDb)} dB",
+                color = tokens.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Auto-LUFS", color = tokens.textSecondary, fontSize = 11.sp, maxLines = 1, softWrap = false)
+                Switch(checked = dsp.loudAutoOn, onCheckedChange = onToggleAutoLoud, modifier = Modifier.graphicsLayer { scaleX = 0.85f; scaleY = 0.85f })
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            StatReadoutCell("MOMENTARY", telemetry.lufsM, "LUFS", tokens, Modifier.weight(1f))
-            StatReadoutCell("SHORT-TERM", telemetry.lufsS, "LUFS", tokens, Modifier.weight(1f))
-            StatReadoutCell("INTEGRATED", telemetry.lufsI, "LUFS", tokens, Modifier.weight(1f))
-            StatReadoutCell("TRUE PEAK", telemetry.truePeakDb, "dBTP", tokens, Modifier.weight(1f), warnAbove = -0.3f)
+            StatReadoutCell("MOM", telemetry.lufsM, "LUFS", tokens, Modifier.weight(1f))
+            StatReadoutCell("SHORT", telemetry.lufsS, "LUFS", tokens, Modifier.weight(1f))
+            StatReadoutCell("INTEG", telemetry.lufsI, "LUFS", tokens, Modifier.weight(1f))
+            StatReadoutCell("TRUE", telemetry.truePeakDb, "dBTP", tokens, Modifier.weight(1f), warnAbove = -0.3f)
             StatReadoutCell("CREST", telemetry.crestFactorDb, "dB", tokens, Modifier.weight(1f), rawFloat = true)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -364,7 +376,7 @@ private fun MasterMeteringAndAbCard(
                 Text(
                     if (abLoudnessMatch) "MATCH ON" else "MATCH OFF",
                     color = if (abLoudnessMatch) tokens.accentFg else tokens.textSecondary,
-                    fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold
+                    fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false
                 )
             }
         }
@@ -382,14 +394,14 @@ private fun StatReadoutCell(
     rawFloat: Boolean = false
 ) {
     val isWarn = warnAbove != null && v > warnAbove
-    Column(mod.clip(RoundedCornerShape(9.dp)).background(tokens.elevated).border(0.5.dp, tokens.hairline, RoundedCornerShape(9.dp)).padding(7.dp)) {
-        Text(label, color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 8.5.sp, maxLines = 1)
+    Column(mod.clip(RoundedCornerShape(9.dp)).background(tokens.elevated).border(0.5.dp, tokens.hairline, RoundedCornerShape(9.dp)).padding(horizontal = 6.dp, vertical = 7.dp)) {
+        Text(label, color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 8.sp, maxLines = 1, softWrap = false)
         Text(
             if (!rawFloat && v <= -100f) "−∞" else "%.1f".format(v),
             color = if (isWarn) Color(0xFFE5484D) else tokens.textPrimary,
-            fontFamily = FontFamily.Monospace, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1
+            fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false
         )
-        Text(unit, color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 8.5.sp, maxLines = 1)
+        Text(unit, color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 8.sp, maxLines = 1, softWrap = false)
     }
 }
 
@@ -480,17 +492,12 @@ private fun PresetBrowserCard(
     onDeleteUserPreset: (String) -> Unit,
     onOpenAutoEq: () -> Unit
 ) {
-    val cats = listOf(
-        "all" to "ทั้งหมด",
-        "user" to "ที่บันทึก (${userPresets.size})",
-        "ref" to "อ้างอิง",
-        "vocal" to "เสียงร้อง",
-        "genre" to "แนวเพลง",
-        "spatial" to "มิติเสียง",
-        "lab" to "ACOUSTIC LAB"
-    )
+    val cats = listOf("all" to "ทั้งหมด", "user" to "ที่บันทึก", "ref" to "Reference", "vocal" to "Vocal", "genre" to "Genre", "spatial" to "Spatial", "util" to "Utility", "lab" to "Lab")
     val allList = userPresets + AuraPresets.ALL
-    val filtered = if (selectedCat == "all") allList else allList.filter { it.cat == selectedCat }
+    var search by remember { mutableStateOf("") }
+    val filtered = allList.filter {
+        (selectedCat == "all" || it.cat == selectedCat) && (it.name.contains(search, true) || it.badge.contains(search, true) || it.desc.contains(search, true))
+    }
 
     AuraGlassCard(tokens = tokens, alpha = alpha, paddingValues = PaddingValues(14.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -523,6 +530,9 @@ private fun PresetBrowserCard(
             Switch(checked = clearFxOnPreset, onCheckedChange = onToggleClearFx)
         }
 
+        OutlinedTextField(value = search, onValueChange = { search = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("ค้นหาพรีเซ็ต เช่น vocal, bass, เกม...", fontSize = 12.sp) })
+
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             cats.forEach { (id, lbl) ->
                 val sel = id == selectedCat
@@ -533,38 +543,12 @@ private fun PresetBrowserCard(
                         .clickable { onSelectCat(id) }
                         .padding(horizontal = 11.dp, vertical = 6.dp)
                 ) {
-                    Text(lbl, color = if (sel) tokens.accentFg else tokens.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("$lbl ${if (id == "all") allList.size else allList.count { it.cat == id }}", color = if (sel) tokens.accentFg else tokens.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
 
-        filtered.forEach { p ->
-            val sel = p.name == activePreset
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                    .background(if (sel) tokens.accent.copy(alpha = 0.16f) else tokens.elevated)
-                    .border(1.dp, if (sel) tokens.accent else tokens.hairline, RoundedCornerShape(10.dp))
-                    .clickable { onApplyPreset(p) }
-                    .padding(11.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(p.name, color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text(p.desc, color = tokens.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(p.badge, color = tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
-                    if (p.cat == "user") {
-                        Icon(
-                            Icons.Rounded.DeleteOutline, contentDescription = "Delete preset",
-                            tint = Color(0xFFE5484D),
-                            modifier = Modifier.size(18.dp).clickable { onDeleteUserPreset(p.name) }
-                        )
-                    }
-                }
-            }
-        }
+        PresetGrid(filtered, activePreset, tokens, onApplyPreset, onDeleteUserPreset)
     }
 }
 
@@ -695,7 +679,7 @@ private fun ToneAnd32PeqSection(
                 }
             }
 
-            DspSliderRow("Frequency (Fc)", band.fc, 20f, 20000f, " Hz", tokens) { fc ->
+            DspLogSliderRow("Frequency (Fc)", band.fc, 20f, 20000f, " Hz", tokens) { fc ->
                 val next = dsp.peqBands.toMutableList()
                 next[curIdx] = band.copy(fc = fc.roundToInt().toFloat())
                 onUpdateDsp(dsp.copy(peqBands = next))
@@ -748,7 +732,7 @@ private fun DynamicsFullRackSection(
                         .clickable { onUpdateDsp(dsp.copy(loudAutoOn = true, loudTargetLufs = tgt)) }
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
-                ) { Text(lbl, color = if (sel) tokens.accentFg else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                ) { Text("$lbl ${if (id == "all") allList.size else allList.count { it.cat == id }}", color = if (sel) tokens.accentFg else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
             }
         }
     }
@@ -1002,6 +986,22 @@ fun DspSliderRow(label: String, value: Float, min: Float, max: Float, unit: Stri
             Text("${"%.1f".format(value)}$unit", color = tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
         Slider(value = value, onValueChange = onChange, valueRange = min..max)
+    }
+}
+
+/** Frequency slider on a log axis (same feel as the web version): 20-200 Hz gets as much travel as 2-20 kHz. */
+@Composable
+fun DspLogSliderRow(label: String, value: Float, min: Float, max: Float, unit: String, tokens: AuraThemeTokens, onChange: (Float) -> Unit) {
+    Column {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text("${value.roundToInt()}$unit", color = tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+        Slider(
+            value = kotlin.math.ln(value.coerceIn(min, max)),
+            onValueChange = { onChange(kotlin.math.exp(it)) },
+            valueRange = kotlin.math.ln(min)..kotlin.math.ln(max)
+        )
     }
 }
 

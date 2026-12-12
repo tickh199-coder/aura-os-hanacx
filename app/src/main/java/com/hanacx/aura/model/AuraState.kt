@@ -8,7 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 
 enum class AuraTab(val label: String) { HOME("หน้าหลัก"), EXPLORE("สำรวจ"), DSP("ปรับแต่งเสียง"), SETTINGS("ตั้งค่า") }
-enum class ExploreSubTab(val label: String) { LIBRARY("คลังเพลง"), RADIO("วิทยุ"), CAPTURE("จับเสียงนอกแอป") }
+enum class ExploreSubTab(val label: String) { LIBRARY("คลังเพลง"), RADIO("วิทยุ"), CAPTURE("จับเสียงแอป") }
 enum class ExternalCaptureMode(val label: String) {
     APP_AUDIO("เสียงแอปอื่น (ระบบ)"),
     MIC_LINE("ไมโครโฟน / Line-In")
@@ -265,6 +265,15 @@ data class DspConfig(
     val loudAutoOn: Boolean = false,
     val loudTargetLufs: Float = -14f,
     val loudMaxBoostDb: Float = 9f,
+    val vocalDrivePct: Float = 0f,
+    val vocalWarmthPct: Float = 30f,
+    val vocalMixPct: Float = 100f,
+    val vocalLowHz: Float = 180f,
+    val vocalHighHz: Float = 6000f,
+    val doublerPct: Float = 0f,
+    val doublerTimeMs: Float = 22f,
+    val doublerDepthPct: Float = 50f,
+    val doublerSpreadPct: Float = 80f,
     val peqBands: List<PeqBand> = listOf(31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f)
         .map { PeqBand(fc = it) },
     val dynBands: List<DynEqBand> = listOf(
@@ -317,7 +326,7 @@ data class DspConfig(
 data class AuraPreset(val name: String, val cat: String, val badge: String, val desc: String, val dsp: DspConfig)
 
 object AuraPresets {
-    val ALL = listOf(
+    var ALL: List<AuraPreset> = listOf(
         AuraPreset("Studio Reference", "ref", "FLAT · ALL FX ZERO", "ราบเรียบตรงต้นฉบับ เหลือเฉพาะ Limiter กันพีค", DspConfig(deEsserOn = false)),
         AuraPreset("Harman IEM 2026", "ref", "HARMAN IE TARGET", "เบสชั้นลึก + คุมพีค 6.5kHz + ปลายโปร่ง 11.5kHz",
             DspConfig(bassDb = 0.8f, bassFreq = 65f, trebleDb = 0.5f, mudCutDb = 1f, clarityDb = 1.2f, airPct = 12f, gluePct = 8f, crossfeedOn = true,
@@ -349,4 +358,8 @@ object AuraPresets {
         AuraPreset("LAB-10 Bauer BS2B", "lab", "BINAURAL CROSSFEED · 260µs", "ป้อนข้ามช่อง LPF 700Hz + 260µs ดึงภาพออกหน้าศีรษะ",
             DspConfig(widthPct = 88f, stagePct = 65f, depthPct = 55f, crossfeedOn = true, crossfeedLevelDb = 4.5f, crossfeedFc = 700f, crossfeedDelayUs = 260f))
     )
+
+    fun load(ctx: android.content.Context) {
+        loadWebPresets(ctx).takeIf { it.isNotEmpty() }?.let { ALL = it }
+    }
 }

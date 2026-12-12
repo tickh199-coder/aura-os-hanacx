@@ -25,10 +25,15 @@ object NativeAudioBridge {
 
     external fun startEngine(sampleRate: Int): Int
     external fun stopEngine()
-    external fun pushPcmDeck(deck: Int, samples: FloatArray, frameCount: Int, sourceSampleRate: Int): Int
+    /** Pushes frames [frameOffset, frameOffset + frameCount) of interleaved stereo [samples]; returns frames accepted (<= 4096 per call). */
+    external fun pushPcmDeck(deck: Int, samples: FloatArray, frameOffset: Int, frameCount: Int, sourceSampleRate: Int): Int
+    /** Pads the tail so the last samples of a track play out through the resampler kernel. */
+    external fun endOfStream(deck: Int)
     external fun setActiveDeck(deck: Int, crossfadeMs: Int)
     external fun clearDeck(deck: Int)
     external fun setCaptureMode(enabled: Boolean)
+    /** Click-free pause/resume inside the engine (output goes silent within ~12 ms). */
+    external fun setPaused(paused: Boolean)
     external fun updateDspVector(vec: FloatArray)
     external fun readTelemetry(outData: FloatArray): Boolean
     external fun readEngineInfo(outData: FloatArray): Boolean
@@ -45,14 +50,19 @@ data class AudioRouteSnapshot(
     val aaudio: Boolean = true,
     val xRuns: Int = 0,
     val dspCpuUs: Int = 0,
-    val captureActive: Boolean = false
+    val captureActive: Boolean = false,
+    val underrunFrames: Long = 0,
+    val sourceRateHz: Int = 0,
+    val bufferedMs: Int = 0,
+    val dspCpuPeakUs: Int = 0
 ) {
     val latencyMs: Float
         get() = if (sampleRateHz > 0) (bufferFrames.toFloat() / sampleRateHz.toFloat()) * 1000f else 0f
 }
 
+/** [outBuf] must hold at least 12 floats. */
 fun readAudioRouteSnapshot(context: Context, outBuf: FloatArray): AudioRouteSnapshot {
-    NativeAudioBridge.readEngineInfo(outBuf)
+    if (outBuf.size < 12 || !NativeAudioBridge.readEngineInfo(outBuf)) return AudioRouteSnapshot()
     val am = context.getSystemService(AudioManager::class.java)
     val outputs = am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) ?: emptyArray()
     val preferred = outputs.firstOrNull {
@@ -88,7 +98,11 @@ fun readAudioRouteSnapshot(context: Context, outBuf: FloatArray): AudioRouteSnap
         aaudio = outBuf[4] > 0.5f,
         xRuns = outBuf[5].toInt().coerceAtLeast(0),
         dspCpuUs = outBuf[6].toInt().coerceAtLeast(0),
-        captureActive = outBuf[7] > 0.5f
+        captureActive = outBuf[7] > 0.5f,
+        underrunFrames = outBuf[8].toLong().coerceAtLeast(0),
+        sourceRateHz = outBuf[9].toInt().coerceAtLeast(0),
+        bufferedMs = outBuf[10].toInt().coerceAtLeast(0),
+        dspCpuPeakUs = outBuf[11].toInt().coerceAtLeast(0)
     )
 }
 
@@ -144,20 +158,29 @@ object RadioBrowserClient {
 class AuraTrackStreamer(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var decodeJob: Job? = null
+
+    /** Pausing is done inside the native engine, so it is silent immediately instead of after the decoded look-ahead drains. */
     @Volatile var isPaused = false
+        set(value) {
+            field = value
+            NativeAudioBridge.setPaused(value)
+        }
     @Volatile var currentPositionMs = 0L
     @Volatile var durationMs = 0L
+    /** Human-readable description of what the decoder really produced, e.g. "audio/flac · 96000 Hz · 2ch · FLOAT". */
+    @Volatile var sourceInfo: String = ""
+        private set
 
     fun playUri(uri: Uri, deck: Int = 0, crossfadeMs: Int = 0, onEnded: () -> Unit = {}) {
         NativeAudioBridge.setCaptureMode(false)
-        playSource(deck, crossfadeMs, onEnded) { extractor ->
+        playSource(deck, crossfadeMs, 0, onEnded) { extractor ->
             extractor.setDataSource(context, uri, null)
         }
     }
 
     fun playUrl(url: String, deck: Int = 0) {
         NativeAudioBridge.setCaptureMode(false)
-        playSource(deck, 0, {}) { extractor ->
+        playSource(deck, 0, 6, {}) { extractor ->
             extractor.setDataSource(url)
         }
     }
@@ -165,6 +188,7 @@ class AuraTrackStreamer(private val context: Context) {
     private fun playSource(
         deck: Int,
         crossfadeMs: Int,
+        retries: Int,
         onEnded: () -> Unit,
         configureSource: (MediaExtractor) -> Unit
     ) {
@@ -172,118 +196,188 @@ class AuraTrackStreamer(private val context: Context) {
         NativeAudioBridge.clearDeck(deck)
         isPaused = false
         decodeJob = scope.launch {
-            val extractor = MediaExtractor()
-            var codec: MediaCodec? = null
-            try {
-                configureSource(extractor)
-                val trackIndex = (0 until extractor.trackCount).firstOrNull {
-                    extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-                } ?: return@launch
-                extractor.selectTrack(trackIndex)
-                val fmt = extractor.getTrackFormat(trackIndex)
-                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: return@launch
-                val sr = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                val ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
-                durationMs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) / 1000L else 0L
+            var attempt = 0
+            while (isActive) {
+                val finished = decodeOnce(deck, crossfadeMs, configureSource)
+                if (!isActive) return@launch
+                if (finished) {
+                    // Let the last decoded audio actually play before announcing the end (auto-next must not cut the tail).
+                    NativeAudioBridge.endOfStream(deck)
+                    val info = FloatArray(12)
+                    var guard = 0
+                    while (isActive && guard++ < 400) {
+                        if (!NativeAudioBridge.readEngineInfo(info) || info[10] < 15f) break
+                        delay(40)
+                    }
+                    if (retries == 0) { withContext(Dispatchers.Main) { onEnded() }; return@launch }
+                }
+                // Live streams: reconnect after a drop instead of going silent.
+                if (retries == 0 || attempt++ >= retries) return@launch
+                delay(1500)
+            }
+        }
+    }
 
+    /** Decodes one source start to end. Returns true when it reached end-of-stream normally. */
+    private suspend fun decodeOnce(deck: Int, crossfadeMs: Int, configureSource: (MediaExtractor) -> Unit): Boolean {
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        try {
+            configureSource(extractor)
+            val trackIndex = (0 until extractor.trackCount).firstOrNull {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            } ?: return false
+            extractor.selectTrack(trackIndex)
+            val fmt = extractor.getTrackFormat(trackIndex)
+            val mime = fmt.getString(MediaFormat.KEY_MIME) ?: return false
+            var sr = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+            durationMs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) / 1000L else 0L
+
+            // "audio/raw" (WAV/AIFF) is passed through untouched: KEY_PCM_ENCODING there describes the INPUT bytes.
+            // Forcing FLOAT on it made 16/24-bit WAV decode as pure noise. Every other codec may be asked for float output.
+            val isRaw = mime == MediaFormat.MIMETYPE_AUDIO_RAW
+            var enc = AudioFormat.ENCODING_PCM_16BIT
+            if (isRaw) {
+                if (fmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) enc = fmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+            } else {
                 runCatching { fmt.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT) }
-                codec = MediaCodec.createDecoderByType(mime)
-                codec.configure(fmt, null, null, 0)
-                codec.start()
+            }
+            codec = MediaCodec.createDecoderByType(mime)
+            codec.configure(fmt, null, null, 0)
+            codec.start()
 
-                NativeAudioBridge.setActiveDeck(deck, crossfadeMs)
-                val info = MediaCodec.BufferInfo()
-                var inputDone = false
-                var outputDone = false
-                var isFloatOut = false
+            NativeAudioBridge.setActiveDeck(deck, crossfadeMs)
+            val info = MediaCodec.BufferInfo()
+            var inputDone = false
+            var outputDone = false
+            var pcm = FloatArray(8192 * 2)
 
-                while (isActive && !outputDone) {
-                    if (isPaused) { delay(20); continue }
-
-                    if (!inputDone) {
-                        val inIdx = codec.dequeueInputBuffer(5_000)
-                        if (inIdx >= 0) {
-                            val inBuf = codec.getInputBuffer(inIdx)!!
-                            val sampleSize = extractor.readSampleData(inBuf, 0)
-                            if (sampleSize < 0) {
-                                codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                inputDone = true
-                            } else {
-                                codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
-                                extractor.advance()
-                            }
-                        }
-                    }
-
-                    val outIdx = codec.dequeueOutputBuffer(info, 5_000)
-                    when {
-                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            val of = codec.outputFormat
-                            isFloatOut = of.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
-                                of.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
-                        }
-                        outIdx >= 0 -> {
-                            val outBuf = codec.getOutputBuffer(outIdx)!!
-                            outBuf.position(info.offset)
-                            outBuf.limit(info.offset + info.size)
-                            currentPositionMs = info.presentationTimeUs / 1000L
-
-                            if (info.size > 0) {
-                                val stereoFloats = toStereoFloat(outBuf, ch, isFloatOut)
-                                val frames = stereoFloats.size / 2
-                                var offset = 0
-                                while (offset < frames && isActive) {
-                                    val chunkFrames = min(4096, frames - offset)
-                                    val slice = stereoFloats.copyOfRange(offset * 2, (offset + chunkFrames) * 2)
-                                    val pushed = NativeAudioBridge.pushPcmDeck(deck, slice, chunkFrames, sr)
-                                    offset += pushed
-                                    if (pushed < chunkFrames) delay(6)
-                                }
-                            }
-                            codec.releaseOutputBuffer(outIdx, false)
-                            if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true
+            while (currentCoroutineContext().isActive && !outputDone) {
+                if (!inputDone) {
+                    val inIdx = codec.dequeueInputBuffer(5_000)
+                    if (inIdx >= 0) {
+                        val inBuf = codec.getInputBuffer(inIdx)!!
+                        val sampleSize = extractor.readSampleData(inBuf, 0)
+                        if (sampleSize < 0) {
+                            codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        } else {
+                            codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
+                            extractor.advance()
                         }
                     }
                 }
-                if (outputDone && isActive) withContext(Dispatchers.Main) { onEnded() }
-            } catch (_: Exception) {
-            } finally {
-                runCatching { codec?.stop(); codec?.release() }
-                runCatching { extractor.release() }
+
+                val outIdx = codec.dequeueOutputBuffer(info, 5_000)
+                when {
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        // The decoder is the only reliable source for rate / channels / sample format
+                        // (HE-AAC doubles the rate, some decoders downmix or ignore the float request).
+                        val of = codec.outputFormat
+                        if (of.containsKey(MediaFormat.KEY_SAMPLE_RATE)) sr = of.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        if (of.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) ch = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                        enc = if (of.containsKey(MediaFormat.KEY_PCM_ENCODING)) of.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                              else AudioFormat.ENCODING_PCM_16BIT
+                        sourceInfo = "$mime · $sr Hz · ${ch}ch · ${encName(enc)}"
+                    }
+                    outIdx >= 0 -> {
+                        val outBuf = codec.getOutputBuffer(outIdx)!!
+                        outBuf.position(info.offset)
+                        outBuf.limit(info.offset + info.size)
+                        currentPositionMs = info.presentationTimeUs / 1000L
+
+                        if (info.size > 0) {
+                            val bytesPerFrame = bytesPerSample(enc) * ch
+                            val frames = info.size / bytesPerFrame
+                            if (pcm.size < frames * 2) pcm = FloatArray(frames * 2)
+                            toStereoFloat(outBuf, frames, ch, enc, pcm)
+                            var offset = 0
+                            while (offset < frames && currentCoroutineContext().isActive) {
+                                val want = min(4096, frames - offset)
+                                val pushed = NativeAudioBridge.pushPcmDeck(deck, pcm, offset, want, sr)
+                                offset += pushed
+                                if (pushed < want) delay(6)   // ring is full: the engine is playing it out
+                            }
+                        }
+                        codec.releaseOutputBuffer(outIdx, false)
+                        if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true
+                    }
+                }
             }
+            return outputDone
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return false
+        } finally {
+            runCatching { codec?.stop(); codec?.release() }
+            runCatching { extractor.release() }
         }
     }
 
-    private fun toStereoFloat(buf: ByteBuffer, ch: Int, isFloat: Boolean): FloatArray {
+    private fun bytesPerSample(enc: Int): Int = when (enc) {
+        AudioFormat.ENCODING_PCM_8BIT -> 1
+        AudioFormat.ENCODING_PCM_FLOAT -> 4
+        21 -> 3          // ENCODING_PCM_24BIT_PACKED (API 31)
+        22 -> 4          // ENCODING_PCM_32BIT (API 31)
+        else -> 2        // 16-bit
+    }
+
+    private fun encName(enc: Int) = when (enc) {
+        AudioFormat.ENCODING_PCM_8BIT -> "PCM8"
+        AudioFormat.ENCODING_PCM_FLOAT -> "FLOAT"
+        21 -> "PCM24"
+        22 -> "PCM32"
+        else -> "PCM16"
+    }
+
+    /** Converts interleaved PCM of any supported width / channel count to interleaved stereo float in [out]. */
+    private fun toStereoFloat(buf: ByteBuffer, frames: Int, ch: Int, enc: Int, out: FloatArray) {
         buf.order(ByteOrder.LITTLE_ENDIAN)
-        return if (isFloat) {
-            val fb = buf.asFloatBuffer()
-            val raw = FloatArray(fb.remaining())
-            fb.get(raw)
-            if (ch == 2) raw
-            else FloatArray((raw.size / ch) * 2).also { out ->
-                for (i in 0 until raw.size / ch) {
-                    out[i * 2] = raw[i * ch]
-                    out[i * 2 + 1] = if (ch > 1) raw[i * ch + 1] else raw[i * ch]
+        val base = buf.position()
+        val bps = bytesPerSample(enc)
+
+        fun sample(frame: Int, c: Int): Float {
+            val i = base + (frame * ch + c) * bps
+            return when (enc) {
+                AudioFormat.ENCODING_PCM_FLOAT -> buf.getFloat(i)
+                AudioFormat.ENCODING_PCM_8BIT -> ((buf.get(i).toInt() and 0xFF) - 128) / 128f
+                21 -> {
+                    val v = (buf.get(i).toInt() and 0xFF) or ((buf.get(i + 1).toInt() and 0xFF) shl 8) or (buf.get(i + 2).toInt() shl 16)
+                    v / 8388608f
+                }
+                22 -> buf.getInt(i) / 2147483648f
+                else -> buf.getShort(i) / 32768f
+            }
+        }
+
+        for (f in 0 until frames) {
+            val l: Float
+            val r: Float
+            when {
+                ch == 1 -> { l = sample(f, 0); r = l }
+                ch == 2 -> { l = sample(f, 0); r = sample(f, 1) }
+                else -> {
+                    // Android channel order: FL FR FC LFE BL BR (SL SR) ... Fold centre and surrounds into the front pair.
+                    val fl = sample(f, 0); val fr = sample(f, 1)
+                    val fc = if (ch > 2) sample(f, 2) else 0f
+                    val bl = if (ch > 4) sample(f, 4) else 0f
+                    val br = if (ch > 5) sample(f, 5) else 0f
+                    val norm = 1f / 2.4142f
+                    l = (fl + 0.7071f * fc + 0.7071f * bl) * norm
+                    r = (fr + 0.7071f * fc + 0.7071f * br) * norm
                 }
             }
-        } else {
-            val sb = buf.asShortBuffer()
-            val raw = ShortArray(sb.remaining())
-            sb.get(raw)
-            val frames = raw.size / ch
-            FloatArray(frames * 2).also { out ->
-                for (i in 0 until frames) {
-                    val l = raw[i * ch] / 32768f
-                    val r = if (ch > 1) raw[i * ch + 1] / 32768f else l
-                    out[i * 2] = l
-                    out[i * 2 + 1] = r
-                }
-            }
+            out[f * 2] = l
+            out[f * 2 + 1] = r
         }
     }
 
-    fun stop() { decodeJob?.cancel() }
+    fun stop() {
+        decodeJob?.cancel()
+        isPaused = false
+    }
 }
 
 class AuraAppCaptureSession {
@@ -335,8 +429,10 @@ class AuraAppCaptureSession {
             val (rec, useFloat) = createStereoRecord(sr, cfg, audioSource = null)
             startStreamingRecord(rec, sr, useFloat, onError)
         } catch (se: SecurityException) {
+            stop()
             onError("กรุณาอนุญาตสิทธิ์ RECORD_AUDIO และ MediaProjection ก่อนเริ่มจับเสียง")
         } catch (e: Exception) {
+            stop()
             onError(e.message ?: "ไม่สามารถเริ่มจับเสียงแอปอื่นได้")
         }
     }
@@ -365,8 +461,10 @@ class AuraAppCaptureSession {
             }
             startStreamingRecord(created.first, sr, created.second, onError)
         } catch (se: SecurityException) {
+            stop()
             onError("กรุณาอนุญาตสิทธิ์ RECORD_AUDIO ก่อนเริ่มจับเสียง")
         } catch (e: Exception) {
+            stop()
             onError(e.message ?: "ไม่สามารถเริ่มจับเสียงไมโครโฟนได้")
         }
     }
@@ -392,7 +490,7 @@ class AuraAppCaptureSession {
 
                 val builder = AudioRecord.Builder()
                     .setAudioFormat(fmt)
-                    .setBufferSizeInBytes(max(minBuf * 2, 4096))
+                    .setBufferSizeInBytes(max(minBuf * 4, 16384))
 
                 if (captureCfg != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     builder.setAudioPlaybackCaptureConfig(captureCfg)
@@ -420,9 +518,12 @@ class AuraAppCaptureSession {
     ) {
         record = rec
         NativeAudioBridge.clearDeck(0)
-        NativeAudioBridge.setCaptureMode(true)
+        NativeAudioBridge.setCaptureMode(true)   // engine switches to drift-compensated reading for live input
         NativeAudioBridge.setActiveDeck(0, 0)
         rec.startRecording()
+        if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            throw IllegalStateException("AudioRecord did not start (another app may block playback capture)")
+        }
 
         job = scope.launch {
             val floatBuf = FloatArray(1024)
@@ -432,7 +533,7 @@ class AuraAppCaptureSession {
                     val read = rec.read(floatBuf, 0, floatBuf.size, AudioRecord.READ_BLOCKING)
                     if (read > 0) {
                         updateInputMeter(floatBuf, read)
-                        NativeAudioBridge.pushPcmDeck(0, floatBuf, read / 2, sr)
+                        pushAll(floatBuf, read / 2, sr)
                     } else if (read < 0) {
                         withContext(Dispatchers.Main) { onError("Capture read error ($read)") }
                         break
@@ -444,13 +545,22 @@ class AuraAppCaptureSession {
                             floatBuf[i] = shortBuf[i] / 32768f
                         }
                         updateInputMeter(floatBuf, read)
-                        NativeAudioBridge.pushPcmDeck(0, floatBuf, read / 2, sr)
+                        pushAll(floatBuf, read / 2, sr)
                     } else if (read < 0) {
                         withContext(Dispatchers.Main) { onError("Capture read error ($read)") }
                         break
                     }
                 }
             }
+        }
+    }
+
+    private fun pushAll(buf: FloatArray, frames: Int, sr: Int) {
+        var off = 0
+        var stalls = 0
+        while (off < frames && stalls < 3) {
+            val n = NativeAudioBridge.pushPcmDeck(0, buf, off, frames - off, sr)
+            if (n <= 0) { stalls++; Thread.sleep(2) } else off += n
         }
     }
 

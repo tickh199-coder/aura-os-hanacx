@@ -198,6 +198,11 @@ fun InteractivePeqCanvas(
     val logMin = ln(20f)
     val logMax = ln(20000f)
     val peakHold = remember { FloatArray(64) }
+    // The pointerInput block below is keyed on (locked, bands.size) only, so it would keep hit-testing against the
+    // band positions of its first composition while dragging. Always read the latest values through these.
+    val bandsNow by rememberUpdatedState(bands)
+    val onSelectNow by rememberUpdatedState(onSelect)
+    val onDragBandNow by rememberUpdatedState(onDragBand)
 
     val textPaint = remember(tokens.textMuted) {
         Paint().apply {
@@ -215,14 +220,14 @@ fun InteractivePeqCanvas(
             .clip(RoundedCornerShape(14.dp))
             .background(tokens.canvasBg)
             .border(1.dp, if (locked) Color(0x99F59E0B) else tokens.strong, RoundedCornerShape(14.dp))
-            .pointerInput(locked, bands.size) {
+            .pointerInput(locked) {
                 if (locked) return@pointerInput
                 var active = -1
                 detectDragGestures(
                     onDragStart = { offset ->
                         var best = -1
                         var bestDist = 96f
-                        bands.forEachIndexed { idx, b ->
+                        bandsNow.forEachIndexed { idx, b ->
                             val nx = ((ln(b.fc.coerceIn(20f, 20000f)) - logMin) / (logMax - logMin)) * size.width
                             val ny = size.height * 0.5f - (b.gainDb.coerceIn(-16f, 16f) / 16f) * (size.height * 0.38f)
                             val d = hypot(offset.x - nx, offset.y - ny)
@@ -230,7 +235,7 @@ fun InteractivePeqCanvas(
                         }
                         if (best >= 0) {
                             active = best
-                            onSelect(best)
+                            onSelectNow(best)
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
                     },
@@ -240,7 +245,7 @@ fun InteractivePeqCanvas(
                             val xNorm = (change.position.x / size.width).coerceIn(0f, 1f)
                             val newFc = exp(logMin + xNorm * (logMax - logMin))
                             val newGain = (((size.height * 0.5f - change.position.y) / (size.height * 0.38f)) * 16f).coerceIn(-15f, 15f)
-                            onDragBand(active, newFc.roundToInt().toFloat(), (newGain * 10f).roundToInt() / 10f)
+                            onDragBandNow(active, newFc.roundToInt().toFloat(), (newGain * 10f).roundToInt() / 10f)
                         }
                     },
                     onDragEnd = { active = -1 }
@@ -295,8 +300,9 @@ fun InteractivePeqCanvas(
         val path = Path()
         val fillPath = Path()
         val midY = size.height * 0.5f
+        val lastIdx = (curveDb32.size - 1).coerceAtLeast(1)
         for (i in curveDb32.indices) {
-            val x = (i / 31f) * size.width
+            val x = (i / lastIdx.toFloat()) * size.width
             val y = midY - (curveDb32[i].coerceIn(-16f, 16f) / 16f) * (size.height * 0.38f)
             if (i == 0) { path.moveTo(x, y); fillPath.moveTo(x, midY); fillPath.lineTo(x, y) }
             else { path.lineTo(x, y); fillPath.lineTo(x, y) }

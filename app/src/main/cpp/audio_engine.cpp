@@ -1,4 +1,9 @@
+// AURA OS // HANAC-X native audio engine (C++26 + Oboe) feeding the Rust DSP core.
+//
+//   decoder / capture thread --pushPcmDeck--> [StereoResamplingDeck x2] --> crossfade --> pause ramp
+//        --> hanacx_process (Rust, 64-bit DSP) --> Oboe float stream
 #include "hanacx_ffi.hpp"
+#include "resampler.hpp"
 #include <oboe/Oboe.h>
 #include <jni.h>
 #include <algorithm>
@@ -7,119 +12,86 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <expected>
 #include <memory>
+#include <mutex>
 #include <span>
+#include <type_traits>
 
+namespace {
+
+constexpr size_t kChunk = 4096;      // largest block handed to the DSP at once
+constexpr size_t kDeckFrames = 65536; // ~1.4 s @ 48 kHz of decoded look-ahead per deck
+constexpr size_t kInfoLen = 12;
+
+// Single-writer seqlock. The reader never blocks the audio thread for more than a few retries.
 template <typename T>
 class SeqLockSlot {
+    static_assert(std::is_trivially_copyable_v<T>);
     alignas(64) std::atomic<uint64_t> seq_{0};
     T data_{};
 
 public:
     void write(const T& val) noexcept {
-        uint64_t s = seq_.load(std::memory_order_relaxed);
+        const uint64_t s = seq_.load(std::memory_order_relaxed);
         seq_.store(s + 1, std::memory_order_release);
-        data_ = val;
+        std::atomic_thread_fence(std::memory_order_release);
+        std::memcpy(&data_, &val, sizeof(T));
+        std::atomic_thread_fence(std::memory_order_release);
         seq_.store(s + 2, std::memory_order_release);
     }
 
-    T read() const noexcept {
-        T copy{};
-        for (;;) {
-            uint64_t s1 = seq_.load(std::memory_order_acquire);
+    // Returns true and fills `out` when a consistent snapshot was read within `tries` attempts.
+    bool tryRead(T& out, int tries = 8) const noexcept {
+        for (int i = 0; i < tries; ++i) {
+            const uint64_t s1 = seq_.load(std::memory_order_acquire);
             if (s1 & 1u) continue;
-            copy = data_;
+            std::memcpy(&out, &data_, sizeof(T));
             std::atomic_thread_fence(std::memory_order_acquire);
-            if (seq_.load(std::memory_order_relaxed) == s1) return copy;
+            if (seq_.load(std::memory_order_relaxed) == s1) return true;
         }
+        return false;
     }
+
+    uint64_t version() const noexcept { return seq_.load(std::memory_order_acquire) >> 1; }
 };
 
-template <size_t CapFrames>
-class StereoResamplingDeck {
-    static_assert((CapFrames & (CapFrames - 1)) == 0, "CapFrames must be power of 2");
-    std::array<float, CapFrames * 2> ring_{};
-    alignas(64) std::atomic<size_t> head_{0};
-    alignas(64) std::atomic<size_t> tail_{0};
-    std::atomic<uint32_t> src_sr_{48000};
-    double frac_pos_{0.0};
-
-public:
-    void setSourceRate(uint32_t sr) noexcept { src_sr_.store(std::max(8000u, sr), std::memory_order_relaxed); }
-
-    void clear() noexcept {
-        tail_.store(head_.load(std::memory_order_acquire), std::memory_order_release);
-        frac_pos_ = 0.0;
-    }
-
-    size_t writeInterleaved(std::span<const float> src, size_t frames) noexcept {
-        const size_t h = head_.load(std::memory_order_relaxed);
-        const size_t t = tail_.load(std::memory_order_acquire);
-        const size_t free_f = CapFrames - (h - t);
-        const size_t n = std::min(frames, free_f);
-        for (size_t i = 0; i < n; ++i) {
-            const size_t idx = ((h + i) & (CapFrames - 1)) * 2;
-            ring_[idx]     = src[i * 2];
-            ring_[idx + 1] = src[i * 2 + 1];
-        }
-        head_.store(h + n, std::memory_order_release);
-        return n;
-    }
-
-    void readResampled(std::span<float> dst, size_t out_frames, uint32_t out_sr) noexcept {
-        const size_t h = head_.load(std::memory_order_acquire);
-        size_t t = tail_.load(std::memory_order_relaxed);
-        const double ratio = static_cast<double>(src_sr_.load(std::memory_order_relaxed)) / static_cast<double>(out_sr);
-
-        for (size_t i = 0; i < out_frames; ++i) {
-            const size_t avail = h - t;
-            if (avail < 2) {
-                dst[i * 2] = 0.0f;
-                dst[i * 2 + 1] = 0.0f;
-                continue;
-            }
-            const size_t i0 = t & (CapFrames - 1);
-            const size_t i1 = (t + 1) & (CapFrames - 1);
-            const float a = static_cast<float>(frac_pos_);
-            dst[i * 2]     = ring_[i0 * 2]     + (ring_[i1 * 2]     - ring_[i0 * 2]) * a;
-            dst[i * 2 + 1] = ring_[i0 * 2 + 1] + (ring_[i1 * 2 + 1] - ring_[i0 * 2 + 1]) * a;
-
-            frac_pos_ += ratio;
-            const auto adv = static_cast<size_t>(frac_pos_);
-            if (adv > 0) {
-                t += std::min(adv, avail - 1);
-                frac_pos_ -= static_cast<double>(adv);
-            }
-        }
-        tail_.store(t, std::memory_order_release);
-    }
-};
+}  // namespace
 
 class AuraNativeAudio final : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErrorCallback {
+    std::mutex life_mutex_;                       // serialises start/stop/restart
     std::shared_ptr<oboe::AudioStream> stream_;
     void* rust_dsp_{nullptr};
-    uint32_t hw_sr_{48000};
+    std::atomic<uint32_t> hw_sr_{48000};
 
-    StereoResamplingDeck<131072> decks_[2];
+    hx::StereoResamplingDeck<kDeckFrames> decks_[2];
     std::atomic<uint32_t> active_deck_{0};
     std::atomic<uint32_t> fade_total_frames_{0};
-    uint32_t fade_cur_frame_{0};
-    uint32_t last_deck_{0};
+    uint32_t fade_cur_frame_{0};                  // audio thread only
+    uint32_t last_deck_{0};                       // audio thread only
 
-    std::array<float, 4096 * 2> scratch_{};
-    std::array<HanacxDspParams, 2> param_slots_{};
-    std::atomic<uint32_t> param_slot_{0};
-    std::atomic<uint64_t> param_seq_{0};
-    uint64_t applied_seq_{0};
+    std::array<float, kChunk * 2> scratch_{};
 
-    std::atomic<uint32_t> fade_in_frames_{0};
+    SeqLockSlot<HanacxDspParams> params_;
+    uint64_t applied_params_{0};                  // audio thread only
+
     std::atomic<bool> capture_mode_{false};
+    std::atomic<bool> paused_{false};
+    float pause_gain_{1.0f};                      // audio thread only
+    uint32_t ramp_in_pos_{0}, ramp_in_len_{0};    // audio thread only: click-free start of new material
+
     std::atomic<uint32_t> burst_frames_{192};
     std::atomic<uint32_t> buffer_frames_{384};
     std::atomic<int32_t> sharing_mode_{-1};
     std::atomic<int32_t> audio_api_{1};
     std::atomic<uint32_t> dsp_cpu_us_{0};
+    std::atomic<uint32_t> dsp_cpu_peak_us_{0};
+    std::atomic<uint64_t> underrun_frames_{0};
+    std::atomic<int32_t> xruns_{0};
+    uint32_t cb_count_{0};                        // audio thread only
+    std::atomic<uint32_t> src_rate_{48000};
+    std::atomic<uint32_t> buffered_ms_{0};
     SeqLockSlot<std::array<float, HX_TEL_LEN>> tel_slot_;
 
 public:
@@ -129,8 +101,10 @@ public:
     AuraNativeAudio& operator=(const AuraNativeAudio&) = delete("Singleton hardware audio engine");
 
     std::expected<uint32_t, oboe::Result> start(uint32_t preferred_sr) {
-        stop();
-        auto tryOpen = [&](oboe::SharingMode sharing) -> oboe::Result {
+        std::lock_guard<std::mutex> lock(life_mutex_);
+        stopLocked();
+
+        auto tryOpen = [&](oboe::SharingMode sharing, int32_t sr) -> oboe::Result {
             oboe::AudioStreamBuilder b;
             b.setDirection(oboe::Direction::Output)
              ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
@@ -139,144 +113,228 @@ public:
              ->setChannelCount(oboe::ChannelCount::Stereo)
              ->setUsage(oboe::Usage::Media)
              ->setContentType(oboe::ContentType::Music)
-             ->setSampleRate(static_cast<int32_t>(preferred_sr))
              ->setDataCallback(this)
              ->setErrorCallback(this);
+            if (sr > 0) b.setSampleRate(sr);
             return b.openStream(stream_);
         };
 
-        auto res = tryOpen(oboe::SharingMode::Exclusive);
-        if (res != oboe::Result::OK) {
-            res = tryOpen(oboe::SharingMode::Shared);
-        }
+        const auto sr = static_cast<int32_t>(preferred_sr);
+        auto res = tryOpen(oboe::SharingMode::Exclusive, sr);
+        if (res != oboe::Result::OK) res = tryOpen(oboe::SharingMode::Shared, sr);
+        if (res != oboe::Result::OK) res = tryOpen(oboe::SharingMode::Shared, 0);   // let the device pick its native rate
         if (res != oboe::Result::OK) return std::unexpected(res);
 
-        hw_sr_ = static_cast<uint32_t>(stream_->getSampleRate());
+        const auto hw = static_cast<uint32_t>(stream_->getSampleRate());
+        hw_sr_.store(hw, std::memory_order_release);
         burst_frames_.store(static_cast<uint32_t>(std::max<int32_t>(1, stream_->getFramesPerBurst())), std::memory_order_release);
+        // Two bursts is the usual floor; a third absorbs decoder-thread jitter without audible latency.
+        (void)stream_->setBufferSizeInFrames(std::min(stream_->getBufferCapacityInFrames(), stream_->getFramesPerBurst() * 3));
         buffer_frames_.store(static_cast<uint32_t>(std::max<int32_t>(1, stream_->getBufferSizeInFrames())), std::memory_order_release);
         sharing_mode_.store(stream_->getSharingMode() == oboe::SharingMode::Exclusive ? 1 : 0, std::memory_order_release);
         audio_api_.store(stream_->getAudioApi() == oboe::AudioApi::AAudio ? 1 : 0, std::memory_order_release);
-        rust_dsp_ = hanacx_create(hw_sr_);
-        if (auto r = stream_->requestStart(); r != oboe::Result::OK) return std::unexpected(r);
-        return hw_sr_;
+
+        rust_dsp_ = hanacx_create(hw);
+        applied_params_ = 0;                      // a new DSP instance must receive the current parameters again
+        pause_gain_ = paused_.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
+        fade_cur_frame_ = 0;
+
+        if (auto r = stream_->requestStart(); r != oboe::Result::OK) {
+            stopLocked();
+            return std::unexpected(r);
+        }
+        return hw;
     }
 
     void stop() {
-        sharing_mode_.store(-1, std::memory_order_release);
-        if (stream_) { stream_->stop(); stream_->close(); stream_.reset(); }
-        if (rust_dsp_) { hanacx_destroy(rust_dsp_); rust_dsp_ = nullptr; }
+        std::lock_guard<std::mutex> lock(life_mutex_);
+        stopLocked();
     }
 
-    size_t pushDeck(int deck, std::span<const float> pcm, size_t frames, uint32_t sr) noexcept {
+    size_t pushDeck(int deck, const float* pcm, size_t frames, uint32_t sr) noexcept {
         if (deck < 0 || deck > 1) return 0;
         decks_[deck].setSourceRate(sr);
-        return decks_[deck].writeInterleaved(pcm, frames);
+        return decks_[deck].writeInterleaved(std::span<const float>(pcm, frames * 2), frames);
+    }
+
+    void endOfStream(int deck) noexcept {
+        if (deck == 0 || deck == 1) decks_[deck].endOfStream();
     }
 
     void switchDeck(int deck, int crossfade_ms) noexcept {
         if (deck < 0 || deck > 1) return;
-        const uint32_t f = (crossfade_ms > 0) ? (hw_sr_ * static_cast<uint32_t>(crossfade_ms) / 1000u) : 0u;
+        const uint32_t f = (crossfade_ms > 0) ? (hw_sr_.load(std::memory_order_acquire) * static_cast<uint32_t>(crossfade_ms) / 1000u) : 0u;
         fade_total_frames_.store(f, std::memory_order_release);
         active_deck_.store(static_cast<uint32_t>(deck), std::memory_order_release);
     }
 
     void clearDeck(int deck) noexcept {
-        if (deck == 0 || deck == 1) {
-            decks_[deck].clear();
-            fade_in_frames_.store(hw_sr_ / 80u, std::memory_order_release); // ~12.5ms zero-click ramp
-        }
+        if (deck == 0 || deck == 1) decks_[deck].clear();
     }
 
-    void setCaptureMode(bool enabled) noexcept {
-        capture_mode_.store(enabled, std::memory_order_release);
-        if (enabled) {
-            fade_in_frames_.store(hw_sr_ / 60u, std::memory_order_release);
-        }
-    }
+    void setCaptureMode(bool enabled) noexcept { capture_mode_.store(enabled, std::memory_order_release); }
+    void setPaused(bool p) noexcept { paused_.store(p, std::memory_order_release); }
 
-    void updateParams(const HanacxDspParams& p) noexcept {
-        const uint32_t next = 1u - param_slot_.load(std::memory_order_relaxed);
-        param_slots_[next] = p;
-        param_slot_.store(next, std::memory_order_release);
-        param_seq_.fetch_add(1, std::memory_order_release);
-    }
+    void updateParams(const HanacxDspParams& p) noexcept { params_.write(p); }
 
     void rearm() noexcept { if (rust_dsp_) hanacx_rearm(rust_dsp_); }
-    std::array<float, HX_TEL_LEN> readTelemetry() const noexcept { return tel_slot_.read(); }
-    std::array<float, 8> readEngineInfo() const noexcept {
-        int32_t xruns = 0;
-        if (stream_) {
-            auto xr = stream_->getXRunCount();
-            if (xr) xruns = xr.value();
-        }
+
+    std::array<float, HX_TEL_LEN> readTelemetry() const noexcept {
+        std::array<float, HX_TEL_LEN> t{};
+        (void)tel_slot_.tryRead(t, 32);
+        return t;
+    }
+
+    std::array<float, kInfoLen> readEngineInfo() const noexcept {
         return {
-            static_cast<float>(hw_sr_),
+            static_cast<float>(hw_sr_.load(std::memory_order_acquire)),
             static_cast<float>(burst_frames_.load(std::memory_order_acquire)),
             static_cast<float>(buffer_frames_.load(std::memory_order_acquire)),
             static_cast<float>(sharing_mode_.load(std::memory_order_acquire)),
             static_cast<float>(audio_api_.load(std::memory_order_acquire)),
-            static_cast<float>(xruns),
+            static_cast<float>(xruns_.load(std::memory_order_acquire)),
             static_cast<float>(dsp_cpu_us_.load(std::memory_order_acquire)),
-            capture_mode_.load(std::memory_order_acquire) ? 1.0f : 0.0f
+            capture_mode_.load(std::memory_order_acquire) ? 1.0f : 0.0f,
+            static_cast<float>(underrun_frames_.load(std::memory_order_acquire)),
+            static_cast<float>(src_rate_.load(std::memory_order_acquire)),
+            static_cast<float>(buffered_ms_.load(std::memory_order_acquire)),
+            static_cast<float>(dsp_cpu_peak_us_.load(std::memory_order_acquire)),
         };
     }
 
-    oboe::DataCallbackResult onAudioReady(oboe::AudioStream*, void* audioData, int32_t numFrames) override {
-        const auto frames = static_cast<size_t>(std::min<int32_t>(numFrames, 4096));
-        std::span<float> out(static_cast<float*>(audioData), frames * 2);
-
-        const uint32_t target_deck = active_deck_.load(std::memory_order_acquire);
-        if (target_deck != last_deck_) {
-            fade_cur_frame_ = fade_total_frames_.load(std::memory_order_acquire);
-            last_deck_ = target_deck;
+    oboe::DataCallbackResult onAudioReady(oboe::AudioStream* stream, void* audioData, int32_t numFrames) override {
+        if ((cb_count_++ & 31u) == 0u) {              // cheap enough here; keeps the UI thread off the stream object
+            if (auto xr = stream->getXRunCount()) xruns_.store(xr.value(), std::memory_order_relaxed);
         }
-
-        decks_[target_deck].readResampled(out, frames, hw_sr_);
-
-        if (fade_cur_frame_ > 0) {
-            const uint32_t tot = std::max(1u, fade_total_frames_.load(std::memory_order_relaxed));
-            std::span<float> prev_buf(scratch_.data(), frames * 2);
-            decks_[1u - target_deck].readResampled(prev_buf, frames, hw_sr_);
-            for (size_t i = 0; i < frames; ++i) {
-                const float t = 1.0f - static_cast<float>(fade_cur_frame_) / static_cast<float>(tot);
-                const float g_in  = std::sin(t * 1.5707963f);
-                const float g_out = std::cos(t * 1.5707963f);
-                out[i * 2]     = out[i * 2]     * g_in + prev_buf[i * 2]     * g_out;
-                out[i * 2 + 1] = out[i * 2 + 1] * g_in + prev_buf[i * 2 + 1] * g_out;
-                if (fade_cur_frame_ > 0) --fade_cur_frame_;
-            }
-        }
-
-        uint32_t ramp = fade_in_frames_.load(std::memory_order_acquire);
-        if (ramp > 0) {
-            const uint32_t total_ramp = std::max(1u, hw_sr_ / 60u);
-            for (size_t i = 0; i < frames && ramp > 0; ++i, --ramp) {
-                const float g = 1.0f - static_cast<float>(ramp) / static_cast<float>(total_ramp);
-                out[i * 2] *= g;
-                out[i * 2 + 1] *= g;
-            }
-            fade_in_frames_.store(ramp, std::memory_order_release);
-        }
-
-        if (rust_dsp_) {
-            const uint64_t seq = param_seq_.load(std::memory_order_acquire);
-            if (seq != applied_seq_) {
-                hanacx_set_params(rust_dsp_, &param_slots_[param_slot_.load(std::memory_order_acquire)]);
-                applied_seq_ = seq;
-            }
-            const auto t0 = std::chrono::steady_clock::now();
-            std::array<float, HX_TEL_LEN> tel{};
-            hanacx_process(rust_dsp_, out.data(), static_cast<uint32_t>(frames), tel.data());
-            const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
-            dsp_cpu_us_.store(static_cast<uint32_t>(std::max<long long>(1, us)), std::memory_order_release);
-            tel_slot_.write(tel);
+        auto* out = static_cast<float*>(audioData);
+        auto remaining = static_cast<size_t>(std::max<int32_t>(0, numFrames));
+        // Never leave part of the hardware buffer unwritten: stale memory is audible as noise.
+        while (remaining > 0) {
+            const size_t n = std::min(remaining, kChunk);
+            renderChunk(out, n);
+            out += n * 2;
+            remaining -= n;
         }
         return oboe::DataCallbackResult::Continue;
     }
 
     void onErrorAfterClose(oboe::AudioStream*, oboe::Result error) override {
-        if (error == oboe::Result::ErrorDisconnected) (void)start(hw_sr_);
+        // Route change (headphones unplugged, BT switch): reopen on the new device.
+        if (error == oboe::Result::ErrorDisconnected) (void)start(hw_sr_.load(std::memory_order_acquire));
     }
+
+private:
+    void stopLocked() {
+        sharing_mode_.store(-1, std::memory_order_release);
+        if (stream_) {
+            stream_->stop();      // blocks until the data callback has returned
+            stream_->close();
+            stream_.reset();
+        }
+        if (rust_dsp_) { hanacx_destroy(rust_dsp_); rust_dsp_ = nullptr; }
+    }
+
+    // Reads `frames` from one deck, applying the start-of-material ramp when the deck was just cleared.
+    void readDeck(int deck, float* dst, size_t frames, uint32_t hw, bool adaptive) {
+        auto& d = decks_[deck];
+        size_t target = 0;
+        if (adaptive) {
+            const uint32_t src = src_rate_.load(std::memory_order_relaxed);
+            target = std::max<size_t>(static_cast<size_t>(src) * 60 / 1000, 2048);
+        }
+        const size_t under = d.readResampled(dst, frames, hw, target);
+        if (under > 0 && !paused_.load(std::memory_order_relaxed)) {
+            underrun_frames_.fetch_add(under, std::memory_order_relaxed);
+        }
+        if (d.takeClearedFlag() && static_cast<uint32_t>(deck) == active_deck_.load(std::memory_order_relaxed)) {
+            ramp_in_pos_ = 0;
+            ramp_in_len_ = std::max<uint32_t>(32, hw / 125);   // ~8 ms
+        }
+    }
+
+    void renderChunk(float* out, size_t frames) {
+        const uint32_t hw = hw_sr_.load(std::memory_order_relaxed);
+        const bool paused = paused_.load(std::memory_order_acquire);
+        const bool adaptive = capture_mode_.load(std::memory_order_acquire);
+        const uint32_t target_deck = active_deck_.load(std::memory_order_acquire);
+
+        // Pause: ramp to silence in ~12 ms, then stop consuming so resume continues exactly there.
+        const float pause_step = 1.0f / std::max(1.0f, static_cast<float>(hw) * 0.012f);
+        const bool silent = paused && pause_gain_ <= 0.0f;
+
+        if (silent) {
+            std::fill(out, out + frames * 2, 0.0f);
+        } else {
+            if (target_deck != last_deck_) {
+                fade_cur_frame_ = fade_total_frames_.load(std::memory_order_acquire);
+                last_deck_ = target_deck;
+            }
+            readDeck(static_cast<int>(target_deck), out, frames, hw, adaptive);
+
+            if (fade_cur_frame_ > 0) {
+                const uint32_t tot = std::max(1u, fade_total_frames_.load(std::memory_order_relaxed));
+                float* prev = scratch_.data();
+                decks_[1u - target_deck].readResampled(prev, frames, hw, 0);
+                for (size_t i = 0; i < frames; ++i) {
+                    const float t = 1.0f - static_cast<float>(fade_cur_frame_) / static_cast<float>(tot);
+                    const float g_in = std::sin(t * 1.5707963f);
+                    const float g_out = std::cos(t * 1.5707963f);
+                    out[i * 2] = out[i * 2] * g_in + prev[i * 2] * g_out;
+                    out[i * 2 + 1] = out[i * 2 + 1] * g_in + prev[i * 2 + 1] * g_out;
+                    if (fade_cur_frame_ > 0) --fade_cur_frame_;
+                }
+            }
+
+            if (ramp_in_pos_ < ramp_in_len_) {
+                for (size_t i = 0; i < frames && ramp_in_pos_ < ramp_in_len_; ++i, ++ramp_in_pos_) {
+                    const float g = static_cast<float>(ramp_in_pos_) / static_cast<float>(ramp_in_len_);
+                    out[i * 2] *= g;
+                    out[i * 2 + 1] *= g;
+                }
+            }
+
+            const float target_gain = paused ? 0.0f : 1.0f;
+            if (pause_gain_ != target_gain) {
+                for (size_t i = 0; i < frames; ++i) {
+                    if (pause_gain_ < target_gain) pause_gain_ = std::min(target_gain, pause_gain_ + pause_step);
+                    else pause_gain_ = std::max(target_gain, pause_gain_ - pause_step);
+                    out[i * 2] *= pause_gain_;
+                    out[i * 2 + 1] *= pause_gain_;
+                }
+            }
+        }
+
+        if (!rust_dsp_) return;
+
+        const uint64_t ver = params_.version();
+        if (ver != 0 && ver != applied_params_) {
+            HanacxDspParams p;
+            if (params_.tryRead(p, 4)) {
+                hanacx_set_params(rust_dsp_, &p);
+                applied_params_ = ver;
+            }   // else: the UI thread is mid-write; the next callback (a few ms later) picks it up
+        }
+
+        const auto t0 = std::chrono::steady_clock::now();
+        std::array<float, HX_TEL_LEN> tel;
+        hanacx_process(rust_dsp_, out, static_cast<uint32_t>(frames), tel.data());
+        const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+        const auto us32 = static_cast<uint32_t>(std::max<long long>(1, us));
+        dsp_cpu_us_.store(us32, std::memory_order_relaxed);
+        uint32_t peak = dsp_cpu_peak_us_.load(std::memory_order_relaxed);
+        if (us32 > peak) dsp_cpu_peak_us_.store(us32, std::memory_order_relaxed);
+        tel_slot_.write(tel);
+    }
+
+public:
+    // Called from the producer thread with the rate of the material being pushed (for diagnostics/targets).
+    void noteSourceRate(uint32_t sr) noexcept { src_rate_.store(sr, std::memory_order_relaxed); }
+    void noteBuffered(int deck) noexcept {
+        const auto frames = decks_[deck].bufferedFrames();
+        const uint32_t sr = std::max(8000u, src_rate_.load(std::memory_order_relaxed));
+        buffered_ms_.store(static_cast<uint32_t>(frames * 1000 / sr), std::memory_order_relaxed);
+    }
+    void resetPeaks() noexcept { dsp_cpu_peak_us_.store(0, std::memory_order_relaxed); }
 };
 
 static AuraNativeAudio g_audio;
@@ -292,21 +350,25 @@ JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_stopEngine(J
     g_audio.stop();
 }
 
+// samples: interleaved stereo floats; the frames [frameOffset, frameOffset + frameCount) are pushed.
 JNIEXPORT jint JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_pushPcmDeck(
-    JNIEnv* env, jobject, jint deck, jfloatArray samples, jint frames, jint srcSr) {
-    if (!samples || frames <= 0) return 0;
+    JNIEnv* env, jobject, jint deck, jfloatArray samples, jint frameOffset, jint frameCount, jint srcSr) {
+    if (!samples || frameCount <= 0 || frameOffset < 0 || srcSr <= 0) return 0;
     const jsize arr_len = env->GetArrayLength(samples);
-    if (arr_len < frames * 2) return 0;
-    jfloat* ptr = env->GetFloatArrayElements(samples, nullptr);
-    if (!ptr) return 0;
-    const size_t written = g_audio.pushDeck(
-        deck,
-        std::span<const float>(ptr, static_cast<size_t>(frames) * 2),
-        static_cast<size_t>(frames),
-        static_cast<uint32_t>(srcSr)
-    );
-    env->ReleaseFloatArrayElements(samples, ptr, JNI_ABORT);
+    if (static_cast<int64_t>(frameOffset + frameCount) * 2 > arr_len) return 0;
+
+    // Copy through a small thread-local buffer: no pinning of the Java array, no per-call allocation.
+    thread_local std::array<float, 4096 * 2> tmp;
+    const auto n = static_cast<size_t>(std::min<jint>(frameCount, 4096));
+    env->GetFloatArrayRegion(samples, static_cast<jsize>(frameOffset) * 2, static_cast<jsize>(n) * 2, tmp.data());
+    g_audio.noteSourceRate(static_cast<uint32_t>(srcSr));
+    const size_t written = g_audio.pushDeck(deck, tmp.data(), n, static_cast<uint32_t>(srcSr));
+    g_audio.noteBuffered(deck == 1 ? 1 : 0);
     return static_cast<jint>(written);
+}
+
+JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_endOfStream(JNIEnv*, jobject, jint deck) {
+    g_audio.endOfStream(deck);
 }
 
 JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_setActiveDeck(JNIEnv*, jobject, jint deck, jint crossfadeMs) {
@@ -321,8 +383,13 @@ JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_setCaptureMo
     g_audio.setCaptureMode(enabled == JNI_TRUE);
 }
 
+JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_setPaused(JNIEnv*, jobject, jboolean paused) {
+    g_audio.setPaused(paused == JNI_TRUE);
+}
+
 JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_rearmDsp(JNIEnv*, jobject) {
     g_audio.rearm();
+    g_audio.resetPeaks();
 }
 
 JNIEXPORT jboolean JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_readTelemetry(JNIEnv* env, jobject, jfloatArray out) {
@@ -333,16 +400,21 @@ JNIEXPORT jboolean JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_readTele
 }
 
 JNIEXPORT jboolean JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_readEngineInfo(JNIEnv* env, jobject, jfloatArray out) {
-    if (!out || env->GetArrayLength(out) < 8) return JNI_FALSE;
+    if (!out || env->GetArrayLength(out) < static_cast<jsize>(kInfoLen)) return JNI_FALSE;
     auto info = g_audio.readEngineInfo();
-    env->SetFloatArrayRegion(out, 0, 8, info.data());
+    env->SetFloatArrayRegion(out, 0, static_cast<jsize>(kInfoLen), info.data());
     return JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_updateDspVector(JNIEnv* env, jobject, jfloatArray vec) {
-    if (!vec || env->GetArrayLength(vec) < 266) return;
-    jfloat* v = env->GetFloatArrayElements(vec, nullptr);
-    if (!v) return;
+    constexpr jsize kVec = 266;
+    if (!vec || env->GetArrayLength(vec) < kVec) return;
+    float v[kVec];
+    env->GetFloatArrayRegion(vec, 0, kVec, v);
+    for (jsize i = 0; i < kVec; ++i) {
+        if (!std::isfinite(v[i])) return;          // a NaN/Inf from the UI must never reach the DSP
+    }
+
     HanacxDspParams p{};
     int k = 0;
     p.bypass            = v[k++] > 0.5f ? 1u : 0u;
@@ -406,19 +478,36 @@ JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_updateDspVec
     p.loud_auto_on      = v[k++] > 0.5f ? 1u : 0u;
     p.loud_target_lufs  = v[k++];
     p.loud_max_boost_db = v[k++];
-    p.peq_count         = static_cast<uint32_t>(v[k++]);
+    p.peq_count         = static_cast<uint32_t>(std::clamp(v[k++], 0.0f, static_cast<float>(HX_MAX_PEQ)));
 
     for (size_t i = 0; i < HX_MAX_PEQ; ++i) {
-        p.peq_bands[i] = { v[k++] > 0.5f ? 1u : 0u, static_cast<uint32_t>(v[k++]), v[k++], v[k++], v[k++] };
+        PeqBandCfg b{};
+        b.enabled     = v[k++] > 0.5f ? 1u : 0u;
+        b.filter_type = static_cast<uint32_t>(std::max(0.0f, v[k++]));
+        b.fc          = v[k++];
+        b.gain_db     = v[k++];
+        b.q           = v[k++];
+        p.peq_bands[i] = b;
     }
     for (size_t i = 0; i < 4; ++i) {
-        p.dyn_bands[i] = { v[k++] > 0.5f ? 1u : 0u, v[k++] > 0.5f ? 1u : 0u, v[k++], v[k++], v[k++], v[k++], v[k++], v[k++] };
+        DynEqBandCfg d{};
+        d.enabled    = v[k++] > 0.5f ? 1u : 0u;
+        d.mode_below = v[k++] > 0.5f ? 1u : 0u;
+        d.fc         = v[k++];
+        d.q          = v[k++];
+        d.range_db   = v[k++];
+        d.thresh_db  = v[k++];
+        d.attack_ms  = v[k++];
+        d.release_ms = v[k++];
+        p.dyn_bands[i] = d;
     }
     for (size_t i = 0; i < 4; ++i) {
-        p.stems[i] = { v[k++], v[k++] > 0.5f ? 1u : 0u, v[k++] > 0.5f ? 1u : 0u };
+        StemCfg s{};
+        s.gain_db = v[k++];
+        s.mute    = v[k++] > 0.5f ? 1u : 0u;
+        s.solo    = v[k++] > 0.5f ? 1u : 0u;
+        p.stems[i] = s;
     }
-
-    env->ReleaseFloatArrayElements(vec, v, JNI_ABORT);
     g_audio.updateParams(p);
 }
 }
