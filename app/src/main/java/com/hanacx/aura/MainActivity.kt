@@ -396,7 +396,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                     tokens = tokens, alpha = panelAlpha,
                                     onModeChange = { labMode = it },
                                     onUpdateDsp = { dsp = it },
-                                    onApplyPreset = { p -> dsp = p.dsp; activePreset = p.name },
+                                    onApplyPreset = { p -> dsp = p.dsp; activePreset = p.name; selectedPeq = 0 },
                                     onToggleLock = { graphLocked = !graphLocked },
                                     onSelectPeq = { selectedPeq = it }
                                 )
@@ -866,10 +866,12 @@ fun SoundLabScreen(
                                             .clickable { onToggleLock() }.padding(horizontal = 10.dp, vertical = 5.dp)
                                     ) { Text(if (graphLocked) "ล็อคกราฟ: ON" else "ล็อคกราฟ: OFF", color = if (graphLocked) tokens.accentFg else tokens.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                                 }
-                                InteractivePeqCanvas(dsp.peqBands, eqCurve, spectrum16, selectedPeq, graphLocked, tokens, onSelectPeq) { idx, fc, g ->
+                                InteractivePeqCanvas(dsp.peqBands, eqCurve, spectrum16, selectedPeq.coerceIn(0, (dsp.peqBands.size - 1).coerceAtLeast(0)), graphLocked, tokens, onSelectPeq) { idx, fc, g ->
                                     val next = dsp.peqBands.toMutableList()
-                                    next[idx] = next[idx].copy(fc = fc, gainDb = g)
-                                    onUpdateDsp(dsp.copy(peqBands = next))
+                                    if (idx in next.indices) {
+                                        next[idx] = next[idx].copy(fc = fc, gainDb = g)
+                                        onUpdateDsp(dsp.copy(peqBands = next))
+                                    }
                                 }
                             }
                             DualNeedleVuMeter(lDb, rDb, corr, tokens)

@@ -16,11 +16,15 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
-      - name: Accept SDK Licenses & Install Android SDK 35, NDK 29, CMake
-        run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
+      - name: Setup Android SDK 35, NDK 29, CMake
+        uses: android-actions/setup-android@v4
+        with:
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
+            ndk;29.0.14206865
+            cmake;3.22.1
       - name: Setup Rust & Android Targets
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -33,7 +37,7 @@ jobs:
           gradle-version: '8.11.1'
       - name: Build Debug APK
         env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/29.0.14206865
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
         run: gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
