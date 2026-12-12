@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <expected>
@@ -114,6 +115,11 @@ class AuraNativeAudio final : public oboe::AudioStreamDataCallback, public oboe:
 
     std::atomic<uint32_t> fade_in_frames_{0};
     std::atomic<bool> capture_mode_{false};
+    std::atomic<uint32_t> burst_frames_{192};
+    std::atomic<uint32_t> buffer_frames_{384};
+    std::atomic<int32_t> sharing_mode_{-1};
+    std::atomic<int32_t> audio_api_{1};
+    std::atomic<uint32_t> dsp_cpu_us_{0};
     SeqLockSlot<std::array<float, HX_TEL_LEN>> tel_slot_;
 
 public:
@@ -146,12 +152,17 @@ public:
         if (res != oboe::Result::OK) return std::unexpected(res);
 
         hw_sr_ = static_cast<uint32_t>(stream_->getSampleRate());
+        burst_frames_.store(static_cast<uint32_t>(std::max<int32_t>(1, stream_->getFramesPerBurst())), std::memory_order_release);
+        buffer_frames_.store(static_cast<uint32_t>(std::max<int32_t>(1, stream_->getBufferSizeInFrames())), std::memory_order_release);
+        sharing_mode_.store(stream_->getSharingMode() == oboe::SharingMode::Exclusive ? 1 : 0, std::memory_order_release);
+        audio_api_.store(stream_->getAudioApi() == oboe::AudioApi::AAudio ? 1 : 0, std::memory_order_release);
         rust_dsp_ = hanacx_create(hw_sr_);
         if (auto r = stream_->requestStart(); r != oboe::Result::OK) return std::unexpected(r);
         return hw_sr_;
     }
 
     void stop() {
+        sharing_mode_.store(-1, std::memory_order_release);
         if (stream_) { stream_->stop(); stream_->close(); stream_.reset(); }
         if (rust_dsp_) { hanacx_destroy(rust_dsp_); rust_dsp_ = nullptr; }
     }
@@ -192,6 +203,23 @@ public:
 
     void rearm() noexcept { if (rust_dsp_) hanacx_rearm(rust_dsp_); }
     std::array<float, HX_TEL_LEN> readTelemetry() const noexcept { return tel_slot_.read(); }
+    std::array<float, 8> readEngineInfo() const noexcept {
+        int32_t xruns = 0;
+        if (stream_) {
+            auto xr = stream_->getXRunCount();
+            if (xr) xruns = xr.value();
+        }
+        return {
+            static_cast<float>(hw_sr_),
+            static_cast<float>(burst_frames_.load(std::memory_order_acquire)),
+            static_cast<float>(buffer_frames_.load(std::memory_order_acquire)),
+            static_cast<float>(sharing_mode_.load(std::memory_order_acquire)),
+            static_cast<float>(audio_api_.load(std::memory_order_acquire)),
+            static_cast<float>(xruns),
+            static_cast<float>(dsp_cpu_us_.load(std::memory_order_acquire)),
+            capture_mode_.load(std::memory_order_acquire) ? 1.0f : 0.0f
+        };
+    }
 
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream*, void* audioData, int32_t numFrames) override {
         const auto frames = static_cast<size_t>(std::min<int32_t>(numFrames, 4096));
@@ -236,8 +264,11 @@ public:
                 hanacx_set_params(rust_dsp_, &param_slots_[param_slot_.load(std::memory_order_acquire)]);
                 applied_seq_ = seq;
             }
+            const auto t0 = std::chrono::steady_clock::now();
             std::array<float, HX_TEL_LEN> tel{};
             hanacx_process(rust_dsp_, out.data(), static_cast<uint32_t>(frames), tel.data());
+            const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+            dsp_cpu_us_.store(static_cast<uint32_t>(std::max<long long>(1, us)), std::memory_order_release);
             tel_slot_.write(tel);
         }
         return oboe::DataCallbackResult::Continue;
@@ -298,6 +329,13 @@ JNIEXPORT jboolean JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_readTele
     if (!out || env->GetArrayLength(out) < static_cast<jsize>(HX_TEL_LEN)) return JNI_FALSE;
     auto tel = g_audio.readTelemetry();
     env->SetFloatArrayRegion(out, 0, HX_TEL_LEN, tel.data());
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_readEngineInfo(JNIEnv* env, jobject, jfloatArray out) {
+    if (!out || env->GetArrayLength(out) < 8) return JNI_FALSE;
+    auto info = g_audio.readEngineInfo();
+    env->SetFloatArrayRegion(out, 0, 8, info.data());
     return JNI_TRUE;
 }
 

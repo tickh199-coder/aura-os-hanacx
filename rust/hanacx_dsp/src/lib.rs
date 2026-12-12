@@ -1,8 +1,8 @@
 use std::f64::consts::{LN_2, PI, SQRT_2};
 
 pub const MAX_PEQ_BANDS: usize = 32;
-pub const TELEMETRY_LEN: usize = 64;
-pub const SPEC_BANDS: usize = 16;
+pub const TELEMETRY_LEN: usize = 160;
+pub const SPEC_BANDS: usize = 64;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -434,12 +434,10 @@ impl HanacxEngine {
         eng.stem_direct_ap[0].set(5, 220.0, 0.0, q_bw, fs);
         eng.stem_direct_ap[1].set(5, 4000.0, 0.0, q_bw, fs);
         eng.deess_sc.set(6, 6800.0, 0.0, 1.8, fs);
-        let spec_centers = [
-            32.0, 50.0, 80.0, 125.0, 200.0, 315.0, 500.0, 800.0,
-            1250.0, 2000.0, 3150.0, 5000.0, 8000.0, 10000.0, 12500.0, 16000.0,
-        ];
-        for (idx, &fc) in spec_centers.iter().enumerate() {
-            eng.spec_bp[idx].set(6, fc, 0.0, 2.4, fs);
+        for idx in 0..SPEC_BANDS {
+            let t = idx as f64 / (SPEC_BANDS - 1) as f64;
+            let fc = 25.0 * (18000.0 / 25.0_f64).powf(t);
+            eng.spec_bp[idx].set(6, fc, 0.0, 4.2, fs);
         }
         eng.set_k_weighting();
         let def = HanacxDspParams::default();
@@ -629,7 +627,12 @@ impl HanacxEngine {
 
         let (mut sum_pre, mut sum_post, mut sum_l, mut sum_r, mut sum_lr) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
         let mut min_lim_g = 1.0_f32;
+        let mut max_post_tp = 0.0_f32;
         let (mut sp_b, mut sp_m, mut sp_h) = (0.0_f64, 0.0_f64, 0.0_f64);
+        let scope_step = (frames / 16).max(1);
+        let mut scope_l = [0.0_f32; 16];
+        let mut scope_r = [0.0_f32; 16];
+        let mut scope_wr = 0usize;
 
         let dc_r = 1.0 - (2.0 * PI * 7.0 / fs).min(0.05);
         for i in 0..frames {
@@ -870,6 +873,13 @@ impl HanacxEngine {
 
             buf[i * 2] = final_l as f32;
             buf[i * 2 + 1] = final_r as f32;
+            let tp_samp = self.la_pk[wi].min(ceil) * (mon_lin as f32);
+            if tp_samp > max_post_tp { max_post_tp = tp_samp; }
+            if scope_wr < 16 && (i % scope_step == 0) {
+                scope_l[scope_wr] = final_l as f32;
+                scope_r[scope_wr] = final_r as f32;
+                scope_wr += 1;
+            }
 
             sum_post += final_l * final_l + final_r * final_r;
             sum_l += final_l * final_l;
@@ -888,7 +898,7 @@ impl HanacxEngine {
             sp_m += (mono_out - self.vb_lp[1] - self.air_hp[0]).abs();
             for s in 0..SPEC_BANDS {
                 let bp = self.spec_bp[s].process_mono(mono_out).abs();
-                let c = if bp > self.spec_env[s] { 0.015 } else { 0.0008 };
+                let c = if bp > self.spec_env[s] { 0.018 } else { 0.0012 };
                 self.spec_env[s] += (bp - self.spec_env[s]) * c;
             }
         }
@@ -897,9 +907,10 @@ impl HanacxEngine {
         for b in 0..peq_cnt { self.peq[b].flush(); }
         for s in 0..SPEC_BANDS { self.spec_bp[s].flush(); }
 
-        let n2 = (frames.max(1) * 2) as f64;
+        let post_rms_db = (10.0 * (sum_post / n2 + 1e-12).log10()) as f32;
+        let tp_db = (20.0 * (max_post_tp.max(1e-6))).max(-96.0);
         out_tel[0] = (10.0 * (sum_pre / n2 + 1e-12).log10()) as f32;
-        out_tel[1] = (10.0 * (sum_post / n2 + 1e-12).log10()) as f32;
+        out_tel[1] = post_rms_db;
         out_tel[2] = -20.0 * (min_lim_g + 1e-6).log10();
         out_tel[3] = self.deess_gr as f32;
         out_tel[4] = self.glue_gr as f32;
@@ -926,8 +937,24 @@ impl HanacxEngine {
             out_tel[16 + i] = g as f32;
         }
         for s in 0..SPEC_BANDS {
-            let db = 20.0 * (self.spec_env[s] * 3.2 + 1e-6).log10();
+            let db = 20.0 * (self.spec_env[s] * 4.2 + 1e-6).log10();
             out_tel[48 + s] = ((db + 54.0) / 54.0).clamp(0.0, 1.0) as f32;
+        }
+        out_tel[112] = tp_db;
+        out_tel[113] = (tp_db - post_rms_db).clamp(0.0, 30.0);
+        out_tel[114] = self.lufs_src_s;
+        out_tel[115] = self.mb_gr[0] as f32;
+        out_tel[116] = self.mb_gr[1] as f32;
+        out_tel[117] = self.mb_gr[2] as f32;
+        out_tel[118] = self.deq_dg[0] as f32;
+        out_tel[119] = self.deq_dg[1] as f32;
+        out_tel[120] = self.deq_dg[2] as f32;
+        out_tel[121] = self.deq_dg[3] as f32;
+        out_tel[122] = self.auto_norm_db as f32;
+        for i in 123..128 { out_tel[i] = 0.0; }
+        for j in 0..16 {
+            out_tel[128 + j * 2] = scope_l[j];
+            out_tel[128 + j * 2 + 1] = scope_r[j];
         }
     }
 

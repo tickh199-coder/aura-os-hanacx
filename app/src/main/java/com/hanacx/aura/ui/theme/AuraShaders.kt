@@ -9,6 +9,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -91,10 +92,102 @@ fun AuroraGpuBackdrop(palette: AuroraPalette, brightness: Float, bass: Float, mi
 }
 
 @Composable
+fun DotMatrixGridBackdrop(tokens: AuraThemeTokens, enabled: Boolean = true) {
+    if (!enabled) return
+    val dotColor = tokens.textPrimary.copy(alpha = if (tokens.isLight) 0.07f else 0.06f)
+    Canvas(Modifier.fillMaxSize()) {
+        val step = 18.dp.toPx()
+        val r = 0.9.dp.toPx()
+        var y = step * 0.5f
+        while (y < size.height) {
+            var x = step * 0.5f
+            while (x < size.width) {
+                drawCircle(dotColor, radius = r, center = Offset(x, y))
+                x += step
+            }
+            y += step
+        }
+    }
+}
+
+@Composable
+fun AuraGlassCard(
+    tokens: AuraThemeTokens,
+    alpha: Float,
+    modifier: Modifier = Modifier,
+    activeGlow: Boolean = false,
+    paddingValues: PaddingValues = PaddingValues(16.dp),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(18.dp)
+    val borderColor = if (activeGlow) tokens.accent.copy(alpha = 0.42f) else tokens.textPrimary.copy(alpha = 0.11f)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(tokens.surface.copy(alpha = alpha))
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        tokens.textPrimary.copy(alpha = if (tokens.isLight) 0.05f else 0.045f),
+                        Color.Transparent
+                    )
+                )
+            )
+            .border(1.dp, borderColor, shape)
+    ) {
+        // Signature R130/R131 top-edge luminous highlight line
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.2.dp)
+                .padding(horizontal = 20.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            tokens.accent.copy(alpha = if (activeGlow) 0.72f else 0.36f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+        Column(
+            Modifier.fillMaxWidth().padding(paddingValues),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
+fun AuraSectionTitle(title: String, subtitle: String?, tokens: AuraThemeTokens) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                Modifier
+                    .width(3.dp)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(tokens.accent, tokens.accent.copy(alpha = 0.25f))
+                        )
+                    )
+            )
+            Text(title, color = tokens.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+        }
+        if (!subtitle.isNullOrBlank()) {
+            Text(subtitle, color = tokens.textSecondary, fontSize = 11.sp, modifier = Modifier.padding(start = 11.dp))
+        }
+    }
+}
+
+@Composable
 fun InteractivePeqCanvas(
     bands: List<PeqBand>,
     curveDb32: FloatArray,
-    spectrum16: FloatArray,
+    spectrum64: FloatArray,
     selectedIdx: Int,
     locked: Boolean,
     tokens: AuraThemeTokens,
@@ -104,11 +197,13 @@ fun InteractivePeqCanvas(
     val haptic = LocalHapticFeedback.current
     val logMin = ln(20f)
     val logMax = ln(20000f)
+    val peakHold = remember { FloatArray(64) }
+
     val textPaint = remember(tokens.textMuted) {
         Paint().apply {
             isAntiAlias = true
             color = tokens.textMuted.toArgb()
-            textSize = 24f
+            textSize = 23f
             typeface = android.graphics.Typeface.MONOSPACE
         }
     }
@@ -116,7 +211,7 @@ fun InteractivePeqCanvas(
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
-            .height(205.dp)
+            .height(216.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(tokens.canvasBg)
             .border(1.dp, if (locked) Color(0x99F59E0B) else tokens.strong, RoundedCornerShape(14.dp))
@@ -145,35 +240,56 @@ fun InteractivePeqCanvas(
                             val xNorm = (change.position.x / size.width).coerceIn(0f, 1f)
                             val newFc = exp(logMin + xNorm * (logMax - logMin))
                             val newGain = (((size.height * 0.5f - change.position.y) / (size.height * 0.38f)) * 16f).coerceIn(-15f, 15f)
-                            onDragBand(active, newFc, (newGain * 10f).roundToInt() / 10f)
+                            onDragBand(active, newFc.roundToInt().toFloat(), (newGain * 10f).roundToInt() / 10f)
                         }
                     },
                     onDragEnd = { active = -1 }
                 )
             }
     ) {
-        val barW = (size.width / 16f) * 0.62f
-        for (i in 0 until min(16, spectrum16.size)) {
-            val mag = spectrum16[i].coerceIn(0f, 1f)
-            if (mag > 0.02f) {
-                val barH = mag * size.height * 0.72f
-                val bx = (i + 0.5f) * (size.width / 16f) - barW * 0.5f
+        // Subtle radial ambient glow inside the analyzer glass well
+        drawRect(
+            Brush.radialGradient(
+                listOf(tokens.accent.copy(alpha = 0.08f), Color.Transparent),
+                center = Offset(size.width * 0.5f, 0f),
+                radius = size.width * 0.75f
+            )
+        )
+
+        val count = min(64, spectrum64.size)
+        val slotW = size.width / count.coerceAtLeast(1)
+        val barW = (slotW * 0.68f).coerceAtLeast(1.5f)
+        val peakTrace = Path()
+
+        for (i in 0 until count) {
+            val mag = spectrum64[i].coerceIn(0f, 1f)
+            peakHold[i] = max(mag, peakHold[i] * 0.965f)
+            val pk = peakHold[i]
+            val py = size.height - pk * size.height * 0.80f
+            val bx = i * slotW + (slotW - barW) * 0.5f
+            if (i == 0) peakTrace.moveTo(bx + barW * 0.5f, py) else peakTrace.lineTo(bx + barW * 0.5f, py)
+
+            if (mag > 0.015f) {
+                val barH = mag * size.height * 0.80f
                 drawRoundRect(
-                    color = tokens.accent.copy(alpha = 0.14f + mag * 0.22f),
+                    color = tokens.accent.copy(alpha = 0.16f + mag * 0.30f),
                     topLeft = Offset(bx, size.height - barH),
                     size = Size(barW, barH),
-                    cornerRadius = CornerRadius(4f, 4f)
+                    cornerRadius = CornerRadius(2.5f, 2.5f)
                 )
             }
         }
+        drawPath(peakTrace, tokens.accent.copy(alpha = 0.45f), style = Stroke(width = 1.dp.toPx()))
 
-        listOf(0.25f, 0.5f, 0.75f).forEach { ry ->
-            drawLine(tokens.hairline, Offset(0f, size.height * ry), Offset(size.width, size.height * ry), 1.dp.toPx())
+        listOf(0.12f, 0.31f, 0.5f, 0.69f, 0.88f).forEachIndexed { idx, ry ->
+            val stroke = if (idx == 2) 1.2.dp.toPx() else 0.7.dp.toPx()
+            val c = if (idx == 2) tokens.strong.copy(alpha = 0.48f) else tokens.hairline
+            drawLine(c, Offset(0f, size.height * ry), Offset(size.width, size.height * ry), stroke)
         }
-        listOf(50f to "50", 125f to "125", 500f to "500", 1000f to "1k", 4000f to "4k", 12000f to "12k").forEach { (gf, lbl) ->
+        listOf(32f to "32", 64f to "64", 125f to "125", 250f to "250", 500f to "500", 1000f to "1k", 2000f to "2k", 4000f to "4k", 8000f to "8k", 16000f to "16k").forEach { (gf, lbl) ->
             val gx = ((ln(gf) - logMin) / (logMax - logMin)) * size.width
-            drawLine(tokens.hairline, Offset(gx, 0f), Offset(gx, size.height), 1.dp.toPx())
-            drawContext.canvas.nativeCanvas.drawText(lbl, gx + 4f, size.height - 10f, textPaint)
+            drawLine(tokens.hairline, Offset(gx, 0f), Offset(gx, size.height), 0.7.dp.toPx())
+            drawContext.canvas.nativeCanvas.drawText(lbl, gx + 3f, size.height - 8f, textPaint)
         }
 
         val path = Path()
@@ -187,16 +303,105 @@ fun InteractivePeqCanvas(
         }
         fillPath.lineTo(size.width, midY)
         fillPath.close()
-        drawPath(fillPath, Brush.verticalGradient(listOf(tokens.accent.copy(alpha = 0.26f), Color.Transparent)))
+        drawPath(fillPath, Brush.verticalGradient(listOf(tokens.accent.copy(alpha = 0.25f), Color.Transparent)))
         drawPath(path, tokens.accent, style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round))
 
         bands.forEachIndexed { i, b ->
             val nx = ((ln(b.fc.coerceIn(20f, 20000f)) - logMin) / (logMax - logMin)) * size.width
             val ny = midY - (b.gainDb.coerceIn(-16f, 16f) / 16f) * (size.height * 0.38f)
             val isSel = i == selectedIdx
-            drawCircle(if (b.enabled) tokens.accent else tokens.textMuted, radius = if (isSel) 8.dp.toPx() else 5.5.dp.toPx(), center = Offset(nx, ny))
-            drawCircle(if (isSel) Color.White else Color.Black.copy(alpha = 0.7f), radius = if (isSel) 8.dp.toPx() else 5.5.dp.toPx(), center = Offset(nx, ny), style = Stroke(1.8.dp.toPx()))
+            if (isSel) {
+                drawCircle(tokens.accent.copy(alpha = 0.26f), radius = 15.dp.toPx(), center = Offset(nx, ny))
+            }
+            val rNode = if (isSel) 7.5.dp.toPx() else 5.dp.toPx()
+            drawCircle(if (b.enabled) tokens.accent else tokens.textMuted, radius = rNode, center = Offset(nx, ny))
+            drawCircle(if (isSel) Color.White else Color.Black.copy(alpha = 0.75f), radius = rNode, center = Offset(nx, ny), style = Stroke(1.6.dp.toPx()))
         }
+    }
+}
+
+@Composable
+fun VectorscopeCanvas(
+    scopeXy32: FloatArray,
+    corr: Float,
+    lDb: Float,
+    rDb: Float,
+    tokens: AuraThemeTokens
+) {
+    val labelPaint = remember(tokens.textMuted) {
+        Paint().apply {
+            isAntiAlias = true
+            color = tokens.textMuted.toArgb()
+            textSize = 22f
+            typeface = android.graphics.Typeface.MONOSPACE
+        }
+    }
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(216.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(tokens.canvasBg)
+            .border(1.dp, tokens.strong, RoundedCornerShape(14.dp))
+    ) {
+        drawRect(
+            Brush.radialGradient(
+                listOf(tokens.accent.copy(alpha = 0.08f), Color.Transparent),
+                center = Offset(size.width * 0.33f, size.height * 0.5f),
+                radius = size.height * 0.75f
+            )
+        )
+        val gonioCx = size.width * 0.33f
+        val cy = size.height * 0.5f
+        val r = min(size.width * 0.26f, size.height * 0.40f)
+
+        drawCircle(tokens.hairline, radius = r, center = Offset(gonioCx, cy), style = Stroke(1.dp.toPx()))
+        drawCircle(tokens.hairline, radius = r * 0.5f, center = Offset(gonioCx, cy), style = Stroke(0.8.dp.toPx()))
+        drawLine(tokens.hairline, Offset(gonioCx - r, cy), Offset(gonioCx + r, cy), 1.dp.toPx())
+        drawLine(tokens.hairline, Offset(gonioCx, cy - r), Offset(gonioCx, cy + r), 1.dp.toPx())
+
+        val diag = r * 0.707f
+        drawLine(tokens.hairline, Offset(gonioCx - diag, cy - diag), Offset(gonioCx + diag, cy + diag), 0.9.dp.toPx())
+        drawLine(tokens.hairline, Offset(gonioCx - diag, cy + diag), Offset(gonioCx + diag, cy - diag), 0.9.dp.toPx())
+        drawContext.canvas.nativeCanvas.drawText("M", gonioCx - 6f, cy - r - 6f, labelPaint)
+        drawContext.canvas.nativeCanvas.drawText("L", gonioCx - diag - 14f, cy - diag, labelPaint)
+        drawContext.canvas.nativeCanvas.drawText("R", gonioCx + diag + 4f, cy - diag, labelPaint)
+
+        val lissPath = Path()
+        val waveL = Path()
+        val waveR = Path()
+        val scopeX0 = size.width * 0.62f
+        val scopeW = size.width * 0.34f
+        val waveAmp = size.height * 0.34f
+        val pairs = min(16, scopeXy32.size / 2)
+
+        for (i in 0 until pairs) {
+            val l = scopeXy32[i * 2].coerceIn(-1f, 1f)
+            val rVal = scopeXy32[i * 2 + 1].coerceIn(-1f, 1f)
+            val side = (l - rVal) * 0.707f
+            val mid = (l + rVal) * 0.707f
+            val px = gonioCx + side * r * 1.35f
+            val py = cy - mid * r * 1.35f
+            if (i == 0) lissPath.moveTo(px, py) else lissPath.lineTo(px, py)
+            drawCircle(tokens.accent.copy(alpha = 0.65f), radius = 2.2.dp.toPx(), center = Offset(px, py))
+
+            val wx = scopeX0 + (i / (pairs - 1).coerceAtLeast(1).toFloat()) * scopeW
+            val wyL = (size.height * 0.34f) - l * waveAmp * 0.45f
+            val wyR = (size.height * 0.68f) - rVal * waveAmp * 0.45f
+            if (i == 0) { waveL.moveTo(wx, wyL); waveR.moveTo(wx, wyR) }
+            else { waveL.lineTo(wx, wyL); waveR.lineTo(wx, wyR) }
+        }
+        drawPath(lissPath, tokens.accent.copy(alpha = 0.85f), style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round))
+
+        drawLine(tokens.hairline, Offset(scopeX0, size.height * 0.34f), Offset(scopeX0 + scopeW, size.height * 0.34f), 0.8.dp.toPx())
+        drawLine(tokens.hairline, Offset(scopeX0, size.height * 0.68f), Offset(scopeX0 + scopeW, size.height * 0.68f), 0.8.dp.toPx())
+        drawPath(waveL, tokens.accent, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+        drawPath(waveR, Color(0xFF38BDF8), style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+
+        drawContext.canvas.nativeCanvas.drawText("CH L ${if (lDb > -59f) "%.1f".format(lDb) else "-inf"}", scopeX0, 26f, labelPaint)
+        drawContext.canvas.nativeCanvas.drawText("CH R ${if (rDb > -59f) "%.1f".format(rDb) else "-inf"}", scopeX0, size.height * 0.56f, labelPaint)
+        drawContext.canvas.nativeCanvas.drawText("CORR ${"%+.2f".format(corr)}", scopeX0, size.height - 10f, labelPaint)
     }
 }
 
@@ -209,21 +414,24 @@ fun DualNeedleVuMeter(lDb: Float, rDb: Float, corr: Float, tokens: AuraThemeToke
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(tokens.canvasBg)
-            .border(1.dp, tokens.hairline, RoundedCornerShape(14.dp))
-            .padding(10.dp),
+            .border(1.dp, tokens.strong, RoundedCornerShape(16.dp))
+            .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("CH L ${if (lDb > -59f) "%.1f dB".format(lDb) else "−∞"}", color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            Text("PHASE ${"%+.2f".format(corr)}", color = if (corr < 0f) Color(0xFFE5484D) else tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(if (lDb > -0.4f || rDb > -0.4f) Color(0xFFE5484D) else Color(0xFF34D399)))
+                Text("PHASE ${"%+.2f".format(corr)}", color = if (corr < 0f) Color(0xFFE5484D) else tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
             Text("CH R ${if (rDb > -59f) "%.1f dB".format(rDb) else "−∞"}", color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         }
-        Canvas(modifier = Modifier.fillMaxWidth().height(98.dp)) {
+        Canvas(modifier = Modifier.fillMaxWidth().height(94.dp)) {
             val halfW = size.width / 2f
             val r = min(halfW * 0.44f, size.height * 0.68f)
-            val cy = size.height * 0.80f
+            val cy = size.height * 0.78f
             val sweep = 46f
 
             listOf(animL, animR).forEachIndexed { idx, norm ->
@@ -252,6 +460,35 @@ fun DualNeedleVuMeter(lDb: Float, rDb: Float, corr: Float, tokens: AuraThemeToke
 }
 
 @Composable
+fun ProGainReductionBar(
+    label: String,
+    reductionDb: Float,
+    maxDb: Float,
+    tokens: AuraThemeTokens,
+    warnColor: Color = Color(0xFFF59E0B)
+) {
+    val norm by animateFloatAsState((abs(reductionDb) / maxDb.coerceAtLeast(1f)).coerceIn(0f, 1f), spring(stiffness = Spring.StiffnessMedium), label = "gr_$label")
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            Text(
+                if (abs(reductionDb) > 0.05f) "-${"%.1f".format(abs(reductionDb))} dB" else "0.0 dB",
+                color = if (abs(reductionDb) > 0.4f) warnColor else tokens.textPrimary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Box(
+            Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)).background(tokens.canvasBg)
+                .border(0.5.dp, tokens.hairline, RoundedCornerShape(4.dp))
+        ) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(norm).background(warnColor))
+        }
+    }
+}
+
+@Composable
 fun AuraRotaryKnob(
     label: String, value: Float, min: Float, max: Float, def: Float, unit: String,
     sub: String, tokens: AuraThemeTokens, onChange: (Float) -> Unit
@@ -261,20 +498,22 @@ fun AuraRotaryKnob(
     val normTarget = ((value - min) / (max - min)).coerceIn(0f, 1f)
     val norm by animateFloatAsState(normTarget, spring(stiffness = Spring.StiffnessMedium), label = "knob")
     val zeroNorm = if (min < 0f && max > 0f) -min / (max - min) else 0f
+    val active = abs(value - def) > 0.05f
 
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(tokens.surface.copy(alpha = 0.88f))
-            .border(1.dp, tokens.hairline, RoundedCornerShape(14.dp))
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+            .clip(RoundedCornerShape(16.dp))
+            .background(tokens.surface.copy(alpha = 0.92f))
+            .background(Brush.verticalGradient(listOf(tokens.textPrimary.copy(alpha = 0.05f), Color.Transparent)))
+            .border(1.dp, if (active) tokens.accent.copy(alpha = 0.45f) else tokens.hairline, RoundedCornerShape(16.dp))
+            .padding(horizontal = 6.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(label, color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(label, color = tokens.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         Spacer(Modifier.height(4.dp))
         Canvas(
             modifier = Modifier
-                .size(72.dp)
+                .size(68.dp)
                 .pointerInput(def) {
                     detectTapGestures(onDoubleTap = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -296,28 +535,50 @@ fun AuraRotaryKnob(
                     )
                 }
         ) {
-            val start = 135f; val sweep = 270f
-            drawArc(tokens.hairline, start, sweep, false, style = Stroke(3.6.dp.toPx(), cap = StrokeCap.Round))
+            val start = 135f
+            val sweep = 270f
+            val outerR = size.minDimension * 0.46f
+            // 27 hardware ticks matching R51/R52 Preview bezel
+            for (i in 0..26) {
+                val frac = i / 26f
+                val tDeg = start + frac * sweep
+                val tRad = Math.toRadians(tDeg.toDouble())
+                val lit = (frac >= min(zeroNorm, norm) && frac <= max(zeroNorm, norm))
+                val inner = outerR * (if (i % 13 == 0) 0.80f else 0.88f)
+                drawLine(
+                    color = if (lit) tokens.accent else tokens.textMuted.copy(alpha = 0.4f),
+                    start = center + Offset(cos(tRad).toFloat() * inner, sin(tRad).toFloat() * inner),
+                    end = center + Offset(cos(tRad).toFloat() * outerR, sin(tRad).toFloat() * outerR),
+                    strokeWidth = if (i % 13 == 0) 1.5.dp.toPx() else 1.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+
+            drawArc(tokens.hairline, start, sweep, false, style = Stroke(3.2.dp.toPx(), cap = StrokeCap.Round))
             val a0 = start + zeroNorm * sweep
             val a1 = start + norm * sweep
-            drawArc(tokens.accent, min(a0, a1), abs(a1 - a0), false, style = Stroke(3.6.dp.toPx(), cap = StrokeCap.Round))
-            val r = size.minDimension * 0.31f
-            drawCircle(tokens.canvasBg, radius = r)
-            drawCircle(tokens.strong, radius = r, style = Stroke(1.dp.toPx()))
+            drawArc(tokens.accent, min(a0, a1), abs(a1 - a0), false, style = Stroke(3.2.dp.toPx(), cap = StrokeCap.Round))
+
+            val r = size.minDimension * 0.30f
+            drawCircle(
+                Brush.verticalGradient(listOf(tokens.elevated, tokens.canvasBg)),
+                radius = r
+            )
+            drawCircle(if (active) tokens.accent.copy(alpha = 0.55f) else tokens.strong, radius = r, style = Stroke(1.1.dp.toPx()))
             val rad = Math.toRadians(a1.toDouble())
             drawLine(
                 tokens.accent,
                 center + Offset(cos(rad).toFloat() * r * 0.42f, sin(rad).toFloat() * r * 0.42f),
                 center + Offset(cos(rad).toFloat() * r * 0.86f, sin(rad).toFloat() * r * 0.86f),
-                strokeWidth = 3.2.dp.toPx(), cap = StrokeCap.Round
+                strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round
             )
         }
         Text(
             "${if (value > 0f && min < 0f) "+" else ""}$value$unit",
-            color = if (abs(value - def) > 0.05f) tokens.accent else tokens.textPrimary,
-            fontFamily = FontFamily.Monospace, fontSize = 13.sp, fontWeight = FontWeight.Bold
+            color = if (active) tokens.accent else tokens.textPrimary,
+            fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, fontWeight = FontWeight.Bold
         )
-        Text(sub, color = tokens.textMuted, fontSize = 11.sp)
+        Text(sub, color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, maxLines = 1)
     }
 }
 

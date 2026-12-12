@@ -4,7 +4,7 @@
 
 extern "C" {
     inline constexpr size_t HX_MAX_PEQ = 32;
-    inline constexpr size_t HX_TEL_LEN = 64;
+    inline constexpr size_t HX_TEL_LEN = 160;
 
     struct PeqBandCfg {
         uint32_t enabled, filter_type;

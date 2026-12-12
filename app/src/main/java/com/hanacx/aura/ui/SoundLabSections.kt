@@ -1,0 +1,1120 @@
+package com.hanacx.aura.ui
+
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import com.hanacx.aura.audio.AudioRouteSnapshot
+import com.hanacx.aura.audio.NativeAudioBridge
+import com.hanacx.aura.model.*
+import com.hanacx.aura.ui.theme.*
+import kotlin.math.roundToInt
+
+@Composable
+fun SoundLabScreen(
+    dsp: DspConfig,
+    labMode: LabMode,
+    analyzerMode: AnalyzerViewMode,
+    activePreset: String,
+    userPresets: List<AuraPreset>,
+    graphLocked: Boolean,
+    selectedPeq: Int,
+    eqCurve: FloatArray,
+    spectrum64: FloatArray,
+    scopeXy32: FloatArray,
+    telemetry: EngineTelemetry,
+    routeInfo: AudioRouteSnapshot,
+    abLoudnessMatch: Boolean,
+    abHolding: Boolean,
+    clearFxOnPreset: Boolean,
+    isPlaying: Boolean,
+    captureActive: Boolean,
+    tokens: AuraThemeTokens,
+    alpha: Float,
+    onModeChange: (LabMode) -> Unit,
+    onAnalyzerModeChange: (AnalyzerViewMode) -> Unit,
+    onUpdateDsp: (DspConfig) -> Unit,
+    onApplyPreset: (AuraPreset) -> Unit,
+    onToggleClearFxOnPreset: (Boolean) -> Unit,
+    onOpenSavePreset: () -> Unit,
+    onDeleteUserPreset: (String) -> Unit,
+    onOpenAutoEq: () -> Unit,
+    onToggleLock: () -> Unit,
+    onSelectPeq: (Int) -> Unit,
+    onToggleAbLoudness: (Boolean) -> Unit,
+    onAbHoldChange: (Boolean) -> Unit
+) {
+    var presetCategory by remember { mutableStateOf("all") }
+    var selectedDynBand by remember { mutableIntStateOf(0) }
+
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(vertical = 12.dp)
+    ) {
+        // 1. Live 6-Node Signal Flow Architecture Strip
+        item {
+            SignalFlowStripCard(
+                dsp = dsp,
+                routeInfo = routeInfo,
+                telemetry = telemetry,
+                isPlaying = isPlaying,
+                captureActive = captureActive,
+                tokens = tokens,
+                alpha = alpha
+            )
+        }
+
+        // 2. Pro Telemetry & Hold-to-Listen A/B Bar
+        item {
+            MasterMeteringAndAbCard(
+                dsp = dsp,
+                telemetry = telemetry,
+                abLoudnessMatch = abLoudnessMatch,
+                abHolding = abHolding,
+                tokens = tokens,
+                alpha = alpha,
+                onToggleAutoLoud = { onUpdateDsp(dsp.copy(loudAutoOn = it)) },
+                onToggleAbLoudness = onToggleAbLoudness,
+                onAbHoldChange = onAbHoldChange
+            )
+        }
+
+        // 3. Sound Lab 6 Compact Sub-Mode Switcher (R106 Compact Style)
+        item {
+            AuraGlassCard(tokens = tokens, alpha = alpha, paddingValues = PaddingValues(6.dp)) {
+                LabMode.entries.chunked(3).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        row.forEach { m ->
+                            val sel = m == labMode
+                            val bg by animateColorAsState(if (sel) tokens.accent else tokens.elevated, tween(180), label = "lmBg")
+                            val fg by animateColorAsState(if (sel) tokens.accentFg else tokens.textSecondary, tween(180), label = "lmFg")
+                            Box(
+                                Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
+                                    .background(bg)
+                                    .border(1.dp, if (sel) tokens.accent else tokens.hairline, RoundedCornerShape(9.dp))
+                                    .clickable { onModeChange(m) }
+                                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(m.label, color = fg, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Active Workspace Content
+        item {
+            AnimatedContent(
+                targetState = labMode,
+                transitionSpec = {
+                    (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 20 }) togetherWith fadeOut(tween(150))
+                },
+                label = "labModeContent"
+            ) { mode ->
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    when (mode) {
+                        LabMode.QUICK -> {
+                            AnalyzerContainerCard(
+                                dsp = dsp,
+                                analyzerMode = analyzerMode,
+                                eqCurve = eqCurve,
+                                spectrum64 = spectrum64,
+                                scopeXy32 = scopeXy32,
+                                selectedPeq = selectedPeq,
+                                graphLocked = graphLocked,
+                                telemetry = telemetry,
+                                tokens = tokens,
+                                alpha = alpha,
+                                onAnalyzerModeChange = onAnalyzerModeChange,
+                                onToggleLock = onToggleLock,
+                                onSelectPeq = onSelectPeq,
+                                onDragBand = { idx, fc, g ->
+                                    val next = dsp.peqBands.toMutableList()
+                                    if (idx in next.indices) {
+                                        next[idx] = next[idx].copy(fc = fc, gainDb = g)
+                                        onUpdateDsp(dsp.copy(peqBands = next))
+                                    }
+                                }
+                            )
+
+                            DualNeedleVuMeter(telemetry.lDb, telemetry.rDb, telemetry.corr, tokens)
+
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.weight(1f)) { AuraRotaryKnob("Bass", dsp.bassDb, -12f, 12f, 0f, " dB", "${dsp.bassFreq.toInt()} Hz", tokens) { onUpdateDsp(dsp.copy(bassDb = it)) } }
+                                Box(Modifier.weight(1f)) { AuraRotaryKnob("Clarity", dsp.clarityDb, 0f, 9f, 0f, " dB", "2.8 kHz", tokens) { onUpdateDsp(dsp.copy(clarityDb = it)) } }
+                                Box(Modifier.weight(1f)) { AuraRotaryKnob("Width", dsp.widthPct, 0f, 200f, 100f, "%", "M/S", tokens) { onUpdateDsp(dsp.copy(widthPct = it)) } }
+                                Box(Modifier.weight(1f)) { AuraRotaryKnob("Room", dsp.roomMixPct, 0f, 100f, 0f, "%", "8-FDN", tokens) { onUpdateDsp(dsp.copy(roomMixPct = it)) } }
+                            }
+
+                            PresetBrowserCard(
+                                activePreset = activePreset,
+                                userPresets = userPresets,
+                                selectedCat = presetCategory,
+                                clearFxOnPreset = clearFxOnPreset,
+                                tokens = tokens,
+                                alpha = alpha,
+                                onSelectCat = { presetCategory = it },
+                                onApplyPreset = onApplyPreset,
+                                onToggleClearFx = onToggleClearFxOnPreset,
+                                onOpenSavePreset = onOpenSavePreset,
+                                onDeleteUserPreset = onDeleteUserPreset,
+                                onOpenAutoEq = onOpenAutoEq
+                            )
+                        }
+
+                        LabMode.TONE -> {
+                            ToneAnd32PeqSection(
+                                dsp = dsp,
+                                eqCurve = eqCurve,
+                                spectrum64 = spectrum64,
+                                selectedPeq = selectedPeq,
+                                graphLocked = graphLocked,
+                                preAmpDb = telemetry.preAmpDb,
+                                tokens = tokens,
+                                alpha = alpha,
+                                onUpdateDsp = onUpdateDsp,
+                                onToggleLock = onToggleLock,
+                                onSelectPeq = onSelectPeq,
+                                onOpenAutoEq = onOpenAutoEq
+                            )
+                        }
+
+                        LabMode.VOCAL -> {
+                            ProCard("Vocal & Sibilance Control Chain", "จัดการความชัดเสียงร้อง 2.8 kHz และลดเสียง ซ/ส ย่าน 6.5 kHz", tokens, alpha) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Dynamic De-Esser (6.5 kHz)", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    Switch(checked = dsp.deEsserOn, onCheckedChange = { onUpdateDsp(dsp.copy(deEsserOn = it)) })
+                                }
+                                ProGainReductionBar("LIVE SIBILANCE ATTENUATION", telemetry.deessGrDb, 8f, tokens)
+                                DspSliderRow("Vocal Clarity (2.8 kHz)", dsp.clarityDb, 0f, 9f, " dB", tokens) { onUpdateDsp(dsp.copy(clarityDb = it)) }
+                                DspSliderRow("De-esser Depth", dsp.deEsserDepthDb, 0f, 8f, " dB", tokens) { onUpdateDsp(dsp.copy(deEsserDepthDb = it)) }
+                                DspSliderRow("De-esser Threshold", dsp.deEsserThreshDb, -36f, -6f, " dB", tokens) { onUpdateDsp(dsp.copy(deEsserThreshDb = it)) }
+                            }
+                        }
+
+                        LabMode.DYNAMICS -> {
+                            DynamicsFullRackSection(
+                                dsp = dsp,
+                                telemetry = telemetry,
+                                selectedDynBand = selectedDynBand,
+                                onSelectDynBand = { selectedDynBand = it },
+                                tokens = tokens,
+                                alpha = alpha,
+                                onUpdateDsp = onUpdateDsp
+                            )
+                        }
+
+                        LabMode.SPATIAL -> {
+                            SpatialFullRackSection(
+                                dsp = dsp,
+                                tokens = tokens,
+                                alpha = alpha,
+                                onUpdateDsp = onUpdateDsp
+                            )
+                        }
+
+                        LabMode.NEURAL -> {
+                            NeuralStemAndHardwareSection(
+                                dsp = dsp,
+                                telemetry = telemetry,
+                                scopeXy32 = scopeXy32,
+                                routeInfo = routeInfo,
+                                tokens = tokens,
+                                alpha = alpha,
+                                onUpdateDsp = onUpdateDsp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SignalFlowStripCard(
+    dsp: DspConfig,
+    routeInfo: AudioRouteSnapshot,
+    telemetry: EngineTelemetry,
+    isPlaying: Boolean,
+    captureActive: Boolean,
+    tokens: AuraThemeTokens,
+    alpha: Float
+) {
+    val activeDsp = !dsp.bypass && !telemetry.faultBypass
+    val nodes = listOf(
+        Triple("01 Input", if (captureActive) "CAPTURE" else if (isPlaying) "STREAM" else "IDLE", isPlaying || captureActive),
+        Triple("02 Ring", "${routeInfo.bufferFrames} fr", isPlaying || captureActive),
+        Triple("03 Rust DSP", if (telemetry.faultBypass) "FAULT" else "${routeInfo.dspCpuUs} μs", activeDsp),
+        Triple("04 PEQ/Dyn", "${dsp.peqBands.count { it.enabled }}B / ${if (dsp.deqMasterOn) "DYN" else "STD"}", activeDsp),
+        Triple("05 Limiter", if (dsp.limiterOn) "${"%.1f".format(dsp.limiterCeilDb)}dB" else "OFF", dsp.limiterOn && activeDsp),
+        Triple("06 ${routeInfo.routeKind}", "${routeInfo.sampleRateHz / 1000}kHz", routeInfo.sharingModeLabel().isNotEmpty())
+    )
+    AuraGlassCard(tokens = tokens, alpha = alpha, paddingValues = PaddingValues(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("SIGNAL ARCHITECTURE · REALTIME", color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "${routeInfo.routeName} • ${"%.1f".format(routeInfo.latencyMs)} ms",
+                color = tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
+        nodes.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { (title, sub, active) ->
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                            .background(if (active) tokens.elevated else tokens.canvasBg.copy(alpha = 0.6f))
+                            .border(1.dp, if (active) tokens.strong else tokens.hairline, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(title, color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(if (active) Color(0xFF34D399) else tokens.textMuted))
+                        }
+                        Text(sub, color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun AudioRouteSnapshot.sharingModeLabel(): String =
+    if (exclusive) "EXCLUSIVE" else "SHARED"
+
+@Composable
+private fun MasterMeteringAndAbCard(
+    dsp: DspConfig,
+    telemetry: EngineTelemetry,
+    abLoudnessMatch: Boolean,
+    abHolding: Boolean,
+    tokens: AuraThemeTokens,
+    alpha: Float,
+    onToggleAutoLoud: (Boolean) -> Unit,
+    onToggleAbLoudness: (Boolean) -> Unit,
+    onAbHoldChange: (Boolean) -> Unit
+) {
+    AuraGlassCard(tokens = tokens, alpha = alpha, activeGlow = abHolding, paddingValues = PaddingValues(14.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            AuraSectionTitle("LUFS · ITU-R BS.1770-4 & PEAK", "Preamp ${"%.1f".format(telemetry.preAmpDb)} dB · Norm ${"%+.1f".format(telemetry.autoNormDb)} dB", tokens)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Auto-LUFS", color = tokens.textSecondary, fontSize = 11.sp)
+                Switch(checked = dsp.loudAutoOn, onCheckedChange = onToggleAutoLoud)
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            StatReadoutCell("MOMENTARY", telemetry.lufsM, "LUFS", tokens, Modifier.weight(1f))
+            StatReadoutCell("SHORT-TERM", telemetry.lufsS, "LUFS", tokens, Modifier.weight(1f))
+            StatReadoutCell("INTEGRATED", telemetry.lufsI, "LUFS", tokens, Modifier.weight(1f))
+            StatReadoutCell("TRUE PEAK", telemetry.truePeakDb, "dBTP", tokens, Modifier.weight(1f), warnAbove = -0.3f)
+            StatReadoutCell("CREST", telemetry.crestFactorDb, "dB", tokens, Modifier.weight(1f), rawFloat = true)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                    .background(if (abHolding || dsp.bypass) Color(0xFFF59E0B) else tokens.elevated)
+                    .border(1.dp, if (abHolding || dsp.bypass) Color(0xFFF59E0B) else tokens.strong, RoundedCornerShape(10.dp))
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onPress = {
+                                onAbHoldChange(true)
+                                tryAwaitRelease()
+                                onAbHoldChange(false)
+                            }
+                        )
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    if (abHolding) "A/B: กำลังฟังต้นฉบับ (${if (abLoudnessMatch) "Match ${"%+.1f".format(telemetry.abLoudnessDeltaDb)} dB" else "Raw"})"
+                    else if (dsp.bypass) "BYPASS ON · แตะค้างเพื่อเทียบ"
+                    else "กดค้าง = ฟังต้นฉบับ (A/B Compare)",
+                    color = if (abHolding || dsp.bypass) Color.Black else tokens.textPrimary,
+                    fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box(
+                Modifier.clip(RoundedCornerShape(10.dp))
+                    .background(if (abLoudnessMatch) tokens.accent else tokens.elevated)
+                    .border(1.dp, if (abLoudnessMatch) tokens.accent else tokens.hairline, RoundedCornerShape(10.dp))
+                    .clickable { onToggleAbLoudness(!abLoudnessMatch) }
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    if (abLoudnessMatch) "MATCH ON" else "MATCH OFF",
+                    color = if (abLoudnessMatch) tokens.accentFg else tokens.textSecondary,
+                    fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatReadoutCell(
+    label: String,
+    v: Float,
+    unit: String,
+    tokens: AuraThemeTokens,
+    mod: Modifier,
+    warnAbove: Float? = null,
+    rawFloat: Boolean = false
+) {
+    val isWarn = warnAbove != null && v > warnAbove
+    Column(mod.clip(RoundedCornerShape(9.dp)).background(tokens.elevated).border(0.5.dp, tokens.hairline, RoundedCornerShape(9.dp)).padding(7.dp)) {
+        Text(label, color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 8.5.sp, maxLines = 1)
+        Text(
+            if (!rawFloat && v <= -100f) "−∞" else "%.1f".format(v),
+            color = if (isWarn) Color(0xFFE5484D) else tokens.textPrimary,
+            fontFamily = FontFamily.Monospace, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1
+        )
+        Text(unit, color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 8.5.sp, maxLines = 1)
+    }
+}
+
+@Composable
+private fun AnalyzerContainerCard(
+    dsp: DspConfig,
+    analyzerMode: AnalyzerViewMode,
+    eqCurve: FloatArray,
+    spectrum64: FloatArray,
+    scopeXy32: FloatArray,
+    selectedPeq: Int,
+    graphLocked: Boolean,
+    telemetry: EngineTelemetry,
+    tokens: AuraThemeTokens,
+    alpha: Float,
+    onAnalyzerModeChange: (AnalyzerViewMode) -> Unit,
+    onToggleLock: () -> Unit,
+    onSelectPeq: (Int) -> Unit,
+    onDragBand: (Int, Float, Float) -> Unit
+) {
+    AuraGlassCard(tokens = tokens, alpha = alpha, paddingValues = PaddingValues(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AnalyzerViewMode.entries.forEach { m ->
+                    val sel = m == analyzerMode
+                    Box(
+                        Modifier.clip(RoundedCornerShape(8.dp))
+                            .background(if (sel) tokens.accent else tokens.elevated)
+                            .border(1.dp, if (sel) tokens.accent else tokens.hairline, RoundedCornerShape(8.dp))
+                            .clickable { onAnalyzerModeChange(m) }
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                    ) {
+                        Text(m.label, color = if (sel) tokens.accentFg else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            if (analyzerMode == AnalyzerViewMode.RTA_PEQ) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(8.dp))
+                        .background(if (graphLocked) Color(0xFFF59E0B) else tokens.elevated)
+                        .clickable { onToggleLock() }
+                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        if (graphLocked) "ล็อคกราฟ" else "ปลดล็อค",
+                        color = if (graphLocked) Color.Black else tokens.textSecondary,
+                        fontSize = 10.sp, fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        if (analyzerMode == AnalyzerViewMode.RTA_PEQ) {
+            InteractivePeqCanvas(
+                bands = dsp.peqBands,
+                curveDb32 = eqCurve,
+                spectrum64 = spectrum64,
+                selectedIdx = selectedPeq.coerceIn(0, (dsp.peqBands.size - 1).coerceAtLeast(0)),
+                locked = graphLocked,
+                tokens = tokens,
+                onSelect = onSelectPeq,
+                onDragBand = onDragBand
+            )
+        } else {
+            VectorscopeCanvas(
+                scopeXy32 = scopeXy32,
+                corr = telemetry.corr,
+                lDb = telemetry.lDb,
+                rDb = telemetry.rDb,
+                tokens = tokens
+            )
+        }
+    }
+}
+
+@Composable
+private fun PresetBrowserCard(
+    activePreset: String,
+    userPresets: List<AuraPreset>,
+    selectedCat: String,
+    clearFxOnPreset: Boolean,
+    tokens: AuraThemeTokens,
+    alpha: Float,
+    onSelectCat: (String) -> Unit,
+    onApplyPreset: (AuraPreset) -> Unit,
+    onToggleClearFx: (Boolean) -> Unit,
+    onOpenSavePreset: () -> Unit,
+    onDeleteUserPreset: (String) -> Unit,
+    onOpenAutoEq: () -> Unit
+) {
+    val cats = listOf(
+        "all" to "ทั้งหมด",
+        "user" to "ที่บันทึก (${userPresets.size})",
+        "ref" to "อ้างอิง",
+        "vocal" to "เสียงร้อง",
+        "genre" to "แนวเพลง",
+        "spatial" to "มิติเสียง",
+        "lab" to "ACOUSTIC LAB"
+    )
+    val allList = userPresets + AuraPresets.ALL
+    val filtered = if (selectedCat == "all") allList else allList.filter { it.cat == selectedCat }
+
+    AuraGlassCard(tokens = tokens, alpha = alpha, paddingValues = PaddingValues(14.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                AuraSectionTitle("Preset Manager", "ใช้งานอยู่: $activePreset", tokens)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(8.dp)).background(tokens.elevated).border(1.dp, tokens.hairline, RoundedCornerShape(8.dp))
+                        .clickable { onOpenAutoEq() }.padding(horizontal = 9.dp, vertical = 6.dp)
+                ) { Text("AutoEQ", color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                Box(
+                    Modifier.clip(RoundedCornerShape(8.dp)).background(tokens.accent)
+                        .clickable { onOpenSavePreset() }.padding(horizontal = 10.dp, vertical = 6.dp)
+                ) { Text("+ Save", color = tokens.accentFg, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+            }
+        }
+
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
+                .background(tokens.elevated).border(1.dp, tokens.hairline, RoundedCornerShape(11.dp))
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text("ล้างเอฟเฟกต์อื่นก่อนใช้ Preset", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("เปิดไว้เพื่อให้เสียงตรงตาม Preset ที่เลือก 100%", color = tokens.textSecondary, fontSize = 10.sp)
+            }
+            Switch(checked = clearFxOnPreset, onCheckedChange = onToggleClearFx)
+        }
+
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            cats.forEach { (id, lbl) ->
+                val sel = id == selectedCat
+                Box(
+                    Modifier.clip(RoundedCornerShape(99.dp))
+                        .background(if (sel) tokens.accent else tokens.elevated)
+                        .border(1.dp, tokens.hairline, RoundedCornerShape(99.dp))
+                        .clickable { onSelectCat(id) }
+                        .padding(horizontal = 11.dp, vertical = 6.dp)
+                ) {
+                    Text(lbl, color = if (sel) tokens.accentFg else tokens.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        filtered.forEach { p ->
+            val sel = p.name == activePreset
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .background(if (sel) tokens.accent.copy(alpha = 0.16f) else tokens.elevated)
+                    .border(1.dp, if (sel) tokens.accent else tokens.hairline, RoundedCornerShape(10.dp))
+                    .clickable { onApplyPreset(p) }
+                    .padding(11.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(p.name, color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(p.desc, color = tokens.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(p.badge, color = tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                    if (p.cat == "user") {
+                        Icon(
+                            Icons.Rounded.DeleteOutline, contentDescription = "Delete preset",
+                            tint = Color(0xFFE5484D),
+                            modifier = Modifier.size(18.dp).clickable { onDeleteUserPreset(p.name) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToneAnd32PeqSection(
+    dsp: DspConfig,
+    eqCurve: FloatArray,
+    spectrum64: FloatArray,
+    selectedPeq: Int,
+    graphLocked: Boolean,
+    preAmpDb: Float,
+    tokens: AuraThemeTokens,
+    alpha: Float,
+    onUpdateDsp: (DspConfig) -> Unit,
+    onToggleLock: () -> Unit,
+    onSelectPeq: (Int) -> Unit,
+    onOpenAutoEq: () -> Unit
+) {
+    ProCard("Core Tone & Preamp Guard", "ปรับโทนหลักและระบบลดเสียงขุ่นมัว 280 Hz", tokens, alpha) {
+        DspSliderRow("Bass Gain", dsp.bassDb, -12f, 12f, " dB", tokens) { onUpdateDsp(dsp.copy(bassDb = it)) }
+        DspSliderRow("Bass Freq", dsp.bassFreq, 40f, 250f, " Hz", tokens) { onUpdateDsp(dsp.copy(bassFreq = it)) }
+        DspSliderRow("Mid (1 kHz)", dsp.midDb, -12f, 12f, " dB", tokens) { onUpdateDsp(dsp.copy(midDb = it)) }
+        DspSliderRow("Treble (10 kHz)", dsp.trebleDb, -12f, 12f, " dB", tokens) { onUpdateDsp(dsp.copy(trebleDb = it)) }
+        DspSliderRow("Mud Cut (280 Hz)", dsp.mudCutDb, 0f, 6f, " dB", tokens) { onUpdateDsp(dsp.copy(mudCutDb = it)) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                Text("Auto-Preamp Clipping Guard", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("ลดเกนอัตโนมัติ: ${"%.1f".format(preAmpDb)} dB", color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+            }
+            Switch(checked = dsp.autoPreampOn, onCheckedChange = { onUpdateDsp(dsp.copy(autoPreampOn = it)) })
+        }
+    }
+
+    ProCard("True 32-Band Parametric EQ", "64-bit TDF-II Biquad • ลากบนกราฟหรือปรับละเอียดรายจุดได้", tokens, alpha) {
+        InteractivePeqCanvas(
+            bands = dsp.peqBands,
+            curveDb32 = eqCurve,
+            spectrum64 = spectrum64,
+            selectedIdx = selectedPeq.coerceIn(0, (dsp.peqBands.size - 1).coerceAtLeast(0)),
+            locked = graphLocked,
+            tokens = tokens,
+            onSelect = onSelectPeq,
+            onDragBand = { idx, fc, g ->
+                val next = dsp.peqBands.toMutableList()
+                if (idx in next.indices) {
+                    next[idx] = next[idx].copy(fc = fc, gainDb = g)
+                    onUpdateDsp(dsp.copy(peqBands = next))
+                }
+            }
+        )
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SmallActionPill("+ Add Band (${dsp.peqBands.size}/32)", tokens.accent, tokens.accentFg, Modifier.weight(1f)) {
+                if (dsp.peqBands.size < 32) {
+                    val next = dsp.peqBands + PeqBand(enabled = true, type = 0, fc = 2500f, gainDb = 0f, q = 2.0f)
+                    onUpdateDsp(dsp.copy(peqBands = next))
+                    onSelectPeq(next.lastIndex)
+                }
+            }
+            SmallActionPill("- Remove", tokens.elevated, tokens.textPrimary, Modifier.weight(0.75f)) {
+                if (dsp.peqBands.size > 1) {
+                    val idx = selectedPeq.coerceIn(0, dsp.peqBands.lastIndex)
+                    val next = dsp.peqBands.toMutableList().apply { removeAt(idx) }
+                    onUpdateDsp(dsp.copy(peqBands = next))
+                    onSelectPeq(idx.coerceIn(0, next.lastIndex))
+                }
+            }
+            SmallActionPill("Flat", tokens.elevated, tokens.textSecondary, Modifier.weight(0.6f)) {
+                onUpdateDsp(dsp.copy(peqBands = dsp.peqBands.map { it.copy(gainDb = 0f) }))
+            }
+            SmallActionPill("AutoEQ", tokens.elevated, tokens.accent, Modifier.weight(0.7f)) {
+                onOpenAutoEq()
+            }
+        }
+
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            dsp.peqBands.forEachIndexed { idx, band ->
+                val sel = idx == selectedPeq
+                val fcTxt = if (band.fc >= 1000f) "${"%.1f".format(band.fc / 1000f)}k" else "${band.fc.roundToInt()}"
+                Box(
+                    Modifier.clip(RoundedCornerShape(8.dp))
+                        .background(if (sel) tokens.accent else tokens.elevated)
+                        .border(1.dp, if (band.enabled) tokens.strong else tokens.hairline, RoundedCornerShape(8.dp))
+                        .clickable { onSelectPeq(idx) }
+                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        "#${idx + 1} $fcTxt",
+                        color = if (sel) tokens.accentFg else if (band.enabled) tokens.textPrimary else tokens.textMuted,
+                        fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        val curIdx = selectedPeq.coerceIn(0, (dsp.peqBands.size - 1).coerceAtLeast(0))
+        val band = dsp.peqBands.getOrNull(curIdx)
+        if (band != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Band #${curIdx + 1} Precision Editor", color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (band.enabled) "ON" else "BYPASS", color = tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Switch(checked = band.enabled, onCheckedChange = { en ->
+                        val next = dsp.peqBands.toMutableList()
+                        next[curIdx] = band.copy(enabled = en)
+                        onUpdateDsp(dsp.copy(peqBands = next))
+                    })
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                PeqFilterType.entries.forEach { ft ->
+                    val sel = band.type == ft.code
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(7.dp))
+                            .background(if (sel) tokens.accent else tokens.elevated)
+                            .border(1.dp, tokens.hairline, RoundedCornerShape(7.dp))
+                            .clickable {
+                                val next = dsp.peqBands.toMutableList()
+                                next[curIdx] = band.copy(type = ft.code)
+                                onUpdateDsp(dsp.copy(peqBands = next))
+                            }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(ft.shortLabel, color = if (sel) tokens.accentFg else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+            }
+
+            DspSliderRow("Frequency (Fc)", band.fc, 20f, 20000f, " Hz", tokens) { fc ->
+                val next = dsp.peqBands.toMutableList()
+                next[curIdx] = band.copy(fc = fc.roundToInt().toFloat())
+                onUpdateDsp(dsp.copy(peqBands = next))
+            }
+            DspSliderRow("Gain", band.gainDb, -15f, 15f, " dB", tokens) { g ->
+                val next = dsp.peqBands.toMutableList()
+                next[curIdx] = band.copy(gainDb = (g * 10f).roundToInt() / 10f)
+                onUpdateDsp(dsp.copy(peqBands = next))
+            }
+            DspSliderRow("Q-Factor", band.q, 0.2f, 12f, "", tokens) { q ->
+                val next = dsp.peqBands.toMutableList()
+                next[curIdx] = band.copy(q = (q * 100f).roundToInt() / 100f)
+                onUpdateDsp(dsp.copy(peqBands = next))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DynamicsFullRackSection(
+    dsp: DspConfig,
+    telemetry: EngineTelemetry,
+    selectedDynBand: Int,
+    onSelectDynBand: (Int) -> Unit,
+    tokens: AuraThemeTokens,
+    alpha: Float,
+    onUpdateDsp: (DspConfig) -> Unit
+) {
+    ProCard("True-Peak Limiter & Auto-Loudness", "4x Oversampled Lookahead Limiter + Target LUFS Guard", tokens, alpha) {
+        ProGainReductionBar("LIMITER GAIN REDUCTION", telemetry.limGrDb, 12f, tokens)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ToggleTile("Limiter", dsp.limiterOn, tokens, Modifier.weight(1f)) { onUpdateDsp(dsp.copy(limiterOn = !dsp.limiterOn)) }
+            ToggleTile("4x True-Peak", dsp.truePeakOn, tokens, Modifier.weight(1f)) { onUpdateDsp(dsp.copy(truePeakOn = !dsp.truePeakOn)) }
+            ToggleTile("Adaptive Rel", dsp.limAdaptive, tokens, Modifier.weight(1f)) { onUpdateDsp(dsp.copy(limAdaptive = !dsp.limAdaptive)) }
+            ToggleTile("Loud Match", dsp.loudnessMatchOn, tokens, Modifier.weight(1f)) { onUpdateDsp(dsp.copy(loudnessMatchOn = !dsp.loudnessMatchOn)) }
+        }
+        DspSliderRow("Limiter Ceiling", dsp.limiterCeilDb, -6f, -0.1f, " dBTP", tokens) { onUpdateDsp(dsp.copy(limiterCeilDb = it)) }
+        DspSliderRow("Release Time", dsp.advReleaseMs, 20f, 400f, " ms", tokens) { onUpdateDsp(dsp.copy(advReleaseMs = it)) }
+        DspSliderRow("Soft Clipper Drive", dsp.limClipPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(limClipPct = it)) }
+        DspSliderRow("Monitor Gain", dsp.monitorGainDb, -12f, 6f, " dB", tokens) { onUpdateDsp(dsp.copy(monitorGainDb = it)) }
+        DspSliderRow("Speaker Guard HPF", dsp.speakerGuardHz, 10f, 160f, " Hz", tokens) { onUpdateDsp(dsp.copy(speakerGuardHz = it)) }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            listOf(-14f to "Spotify -14", -16f to "Apple -16", -18f to "Relax -18", -23f to "EBU -23").forEach { (tgt, lbl) ->
+                val sel = kotlin.math.abs(dsp.loudTargetLufs - tgt) < 0.5f && dsp.loudAutoOn
+                Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                        .background(if (sel) tokens.accent else tokens.elevated)
+                        .border(1.dp, tokens.hairline, RoundedCornerShape(8.dp))
+                        .clickable { onUpdateDsp(dsp.copy(loudAutoOn = true, loudTargetLufs = tgt)) }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) { Text(lbl, color = if (sel) tokens.accentFg else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+            }
+        }
+    }
+
+    ProCard("4-Band Dynamic EQ", "บีบอัดหรือชดเชยความถี่อัตโนมัติตามระดับสัญญาณจริง", tokens, alpha) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Dynamic EQ Master", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Rel Threshold", color = tokens.textSecondary, fontSize = 11.sp)
+                Switch(checked = dsp.deqRelOn, onCheckedChange = { onUpdateDsp(dsp.copy(deqRelOn = it)) })
+                Switch(checked = dsp.deqMasterOn, onCheckedChange = { onUpdateDsp(dsp.copy(deqMasterOn = it)) })
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val liveMods = listOf(telemetry.deqDg0, telemetry.deqDg1, telemetry.deqDg2, telemetry.deqDg3)
+            dsp.dynBands.forEachIndexed { idx, db ->
+                val sel = idx == selectedDynBand
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
+                        .background(if (sel) tokens.accent else tokens.elevated)
+                        .border(1.dp, if (db.enabled) tokens.strong else tokens.hairline, RoundedCornerShape(9.dp))
+                        .clickable { onSelectDynBand(idx) }
+                        .padding(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("#${idx + 1} ${db.fc.roundToInt()}Hz", color = if (sel) tokens.accentFg else tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text("${"%+.1f".format(liveMods[idx])}dB", color = if (sel) tokens.accentFg else tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                }
+            }
+        }
+        val db = dsp.dynBands[selectedDynBand.coerceIn(0, 3)]
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            ToggleTile(if (db.modeBelow) "Mode: BELOW (Boost)" else "Mode: ABOVE (Cut)", db.modeBelow, tokens, Modifier.weight(1f)) {
+                val next = dsp.dynBands.toMutableList()
+                next[selectedDynBand] = db.copy(modeBelow = !db.modeBelow)
+                onUpdateDsp(dsp.copy(dynBands = next))
+            }
+            Spacer(Modifier.width(8.dp))
+            ToggleTile(if (db.enabled) "Band ON" else "Band OFF", db.enabled, tokens, Modifier.weight(0.7f)) {
+                val next = dsp.dynBands.toMutableList()
+                next[selectedDynBand] = db.copy(enabled = !db.enabled)
+                onUpdateDsp(dsp.copy(dynBands = next))
+            }
+        }
+        DspSliderRow("DynEQ Freq (Fc)", db.fc, 40f, 16000f, " Hz", tokens) { v ->
+            val next = dsp.dynBands.toMutableList(); next[selectedDynBand] = db.copy(fc = v); onUpdateDsp(dsp.copy(dynBands = next))
+        }
+        DspSliderRow("DynEQ Range", db.rangeDb, -12f, 12f, " dB", tokens) { v ->
+            val next = dsp.dynBands.toMutableList(); next[selectedDynBand] = db.copy(rangeDb = v); onUpdateDsp(dsp.copy(dynBands = next))
+        }
+        DspSliderRow("Threshold", db.threshDb, -48f, 0f, " dB", tokens) { v ->
+            val next = dsp.dynBands.toMutableList(); next[selectedDynBand] = db.copy(threshDb = v); onUpdateDsp(dsp.copy(dynBands = next))
+        }
+        DspSliderRow("Q-Factor", db.q, 0.5f, 8f, "", tokens) { v ->
+            val next = dsp.dynBands.toMutableList(); next[selectedDynBand] = db.copy(q = v); onUpdateDsp(dsp.copy(dynBands = next))
+        }
+    }
+
+    ProCard("Glue Bus Compressor & 3-Band LR4", "ประสานความแน่นของมิกซ์และแยกย่าน Linkwitz-Riley 4th Order", tokens, alpha) {
+        ProGainReductionBar("GLUE BUS GR", telemetry.glueGrDb, 12f, tokens)
+        DspSliderRow("Glue Amount", dsp.gluePct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(gluePct = it)) }
+        DspSliderRow("Glue Attack / Release (${dsp.glueAttackMs.roundToInt()} / ${dsp.glueReleaseMs.roundToInt()} ms)", dsp.glueMixPct, 0f, 100f, "% Mix", tokens) { onUpdateDsp(dsp.copy(glueMixPct = it)) }
+        DspSliderRow("Glue Makeup Gain", dsp.glueMakeupDb, -3f, 9f, " dB", tokens) { onUpdateDsp(dsp.copy(glueMakeupDb = it)) }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { ProGainReductionBar("MB LOW", telemetry.mbGrLow, 10f, tokens) }
+            Box(Modifier.weight(1f)) { ProGainReductionBar("MB MID", telemetry.mbGrMid, 10f, tokens) }
+            Box(Modifier.weight(1f)) { ProGainReductionBar("MB HIGH", telemetry.mbGrHigh, 10f, tokens) }
+        }
+        DspSliderRow("3-Band LR4 Amount", dsp.mbPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(mbPct = it)) }
+        DspSliderRow("LR4 Low Trim", dsp.mbLowDb, -6f, 6f, " dB", tokens) { onUpdateDsp(dsp.copy(mbLowDb = it)) }
+        DspSliderRow("LR4 Mid Trim", dsp.mbMidDb, -6f, 6f, " dB", tokens) { onUpdateDsp(dsp.copy(mbMidDb = it)) }
+        DspSliderRow("LR4 High Trim", dsp.mbHighDb, -6f, 6f, " dB", tokens) { onUpdateDsp(dsp.copy(mbHighDb = it)) }
+    }
+
+    ProCard("Harmonic Exciter, Virtual Bass & ADAA Air", "เพิ่มมวลซับเบส Missing-Fundamental และปลายแหลมใสไร้รอยหยัก", tokens, alpha) {
+        DspSliderRow("Bass Enhance Shelf", dsp.bassEnhancePct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(bassEnhancePct = it)) }
+        DspSliderRow("Harmonic Exciter", dsp.exciterPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(exciterPct = it)) }
+        DspSliderRow("Exciter Freq", dsp.exciterFreq, 60f, 220f, " Hz", tokens) { onUpdateDsp(dsp.copy(exciterFreq = it)) }
+        DspSliderRow("Virtual Bass (Harmonics)", dsp.vbassPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(vbassPct = it)) }
+        DspSliderRow("Virtual Bass Freq", dsp.vbassFreq, 50f, 140f, " Hz", tokens) { onUpdateDsp(dsp.copy(vbassFreq = it)) }
+        DspSliderRow("ADAA Air Exciter (>5 kHz)", dsp.airPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(airPct = it)) }
+    }
+}
+
+@Composable
+private fun SpatialFullRackSection(
+    dsp: DspConfig,
+    tokens: AuraThemeTokens,
+    alpha: Float,
+    onUpdateDsp: (DspConfig) -> Unit
+) {
+    val concertOn = dsp.roomMixPct >= 20f && dsp.widthPct >= 120f
+    ProCard("Soundstage • 8-Ch Hadamard FDN Concert Hall", "มิติเวทีเสียง M/S + Haas Delay + True-Stereo Reverb", tokens, alpha) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallActionPill(
+                if (concertOn) "CONCERT HALL: ON" else "CONCERT HALL: SNAPSHOT",
+                if (concertOn) tokens.accent else tokens.elevated,
+                if (concertOn) tokens.accentFg else tokens.textPrimary,
+                Modifier.weight(1f)
+            ) {
+                if (concertOn) {
+                    onUpdateDsp(dsp.copy(widthPct = 100f, stagePct = 50f, depthPct = 30f, heightPct = 0f, roomMixPct = 0f, roomSizePct = 100f, roomDampingPct = 35f, earlyRefPct = 20f, lateRefPct = 15f))
+                } else {
+                    onUpdateDsp(dsp.copy(widthPct = 132f, stagePct = 62f, depthPct = 58f, heightPct = 24f, roomMixPct = 30f, roomSizePct = 132f, roomDampingPct = 30f, earlyRefPct = 52f, lateRefPct = 44f))
+                }
+            }
+            SmallActionPill("Reset", tokens.elevated, tokens.textSecondary, Modifier.weight(0.45f)) {
+                onUpdateDsp(dsp.copy(widthPct = 100f, stagePct = 50f, depthPct = 30f, heightPct = 0f, roomMixPct = 0f, roomSizePct = 100f, roomDampingPct = 35f, earlyRefPct = 20f, lateRefPct = 15f, roomBleedPct = 0f))
+            }
+        }
+        DspSliderRow("Stereo Width (M/S)", dsp.widthPct, 0f, 200f, "%", tokens) { onUpdateDsp(dsp.copy(widthPct = it)) }
+        DspSliderRow("Stage Distance (Haas)", dsp.stagePct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(stagePct = it)) }
+        DspSliderRow("Depth Front / Back", dsp.depthPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(depthPct = it)) }
+        DspSliderRow("Height Spectral Cue", dsp.heightPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(heightPct = it)) }
+        DspSliderRow("Concert Hall Mix", dsp.roomMixPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(roomMixPct = it)) }
+        DspSliderRow("Room Size", dsp.roomSizePct, 65f, 150f, "%", tokens) { onUpdateDsp(dsp.copy(roomSizePct = it)) }
+        DspSliderRow("Room Damping", dsp.roomDampingPct, 5f, 80f, "%", tokens) { onUpdateDsp(dsp.copy(roomDampingPct = it)) }
+        DspSliderRow("Early / Late Reflections (${dsp.earlyRefPct.roundToInt()}%)", dsp.lateRefPct, 0f, 100f, "% Late", tokens) { onUpdateDsp(dsp.copy(lateRefPct = it)) }
+        DspSliderRow("Early Reflections", dsp.earlyRefPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(earlyRefPct = it)) }
+        DspSliderRow("Room Stereo Bleed", dsp.roomBleedPct, 0f, 60f, "%", tokens) { onUpdateDsp(dsp.copy(roomBleedPct = it)) }
+    }
+
+    ProCard("Bauer BS2B Headphone Crossfeed", "ลดความล้าหูฟังด้วยการจำลองการข้ามช่องธรรมชาติ", tokens, alpha) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Headphone Crossfeed", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Switch(checked = dsp.crossfeedOn, onCheckedChange = { onUpdateDsp(dsp.copy(crossfeedOn = it)) })
+        }
+        DspSliderRow("Crossfeed Level", dsp.crossfeedLevelDb, 3f, 12f, " dB", tokens) { onUpdateDsp(dsp.copy(crossfeedLevelDb = it)) }
+        DspSliderRow("Low-Pass Corner (Fc)", dsp.crossfeedFc, 350f, 1400f, " Hz", tokens) { onUpdateDsp(dsp.copy(crossfeedFc = it)) }
+        DspSliderRow("ITD Interaural Delay", dsp.crossfeedDelayUs, 100f, 450f, " μs", tokens) { onUpdateDsp(dsp.copy(crossfeedDelayUs = it)) }
+    }
+}
+
+@Composable
+private fun NeuralStemAndHardwareSection(
+    dsp: DspConfig,
+    telemetry: EngineTelemetry,
+    scopeXy32: FloatArray,
+    routeInfo: AudioRouteSnapshot,
+    tokens: AuraThemeTokens,
+    alpha: Float,
+    onUpdateDsp: (DspConfig) -> Unit
+) {
+    ProCard("4-Stem Matrix Mixer (Mute / Solo / Band Split)", "แยกจัดการเสียงร้อง กลอง เบส และสเตอริโอไซด์แบบเรียลไทม์", tokens, alpha) {
+        val bandSub = listOf("Center 220–4k Hz", "Air/Hat >4 kHz", "Sub/Bass <220 Hz", "Stereo Side 220–4k")
+        val bandEnergy = listOf(telemetry.midE, telemetry.highE, telemetry.bassE, (telemetry.midE + telemetry.highE) * 0.5f)
+        dsp.stems.forEachIndexed { idx, s ->
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .background(tokens.elevated)
+                    .border(1.dp, if (s.solo) tokens.accent else tokens.hairline, RoundedCornerShape(10.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(s.label, color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(bandSub[idx], color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${"%+.1f".format(s.gainDb)} dB", color = tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Box(
+                            Modifier.clip(RoundedCornerShape(6.dp))
+                                .background(if (s.mute) Color(0xFFE5484D) else tokens.surface)
+                                .border(1.dp, tokens.hairline, RoundedCornerShape(6.dp))
+                                .clickable {
+                                    val next = dsp.stems.toMutableList()
+                                    next[idx] = s.copy(mute = !s.mute)
+                                    onUpdateDsp(dsp.copy(stems = next))
+                                }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) { Text("M", color = if (s.mute) Color.White else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        Box(
+                            Modifier.clip(RoundedCornerShape(6.dp))
+                                .background(if (s.solo) tokens.accent else tokens.surface)
+                                .border(1.dp, tokens.hairline, RoundedCornerShape(6.dp))
+                                .clickable {
+                                    val next = dsp.stems.toMutableList()
+                                    next[idx] = s.copy(solo = !s.solo)
+                                    onUpdateDsp(dsp.copy(stems = next))
+                                }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) { Text("S", color = if (s.solo) tokens.accentFg else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    }
+                }
+                Slider(
+                    value = s.gainDb,
+                    onValueChange = { g ->
+                        val next = dsp.stems.toMutableList()
+                        next[idx] = s.copy(gainDb = (g * 2f).roundToInt() / 2f)
+                        onUpdateDsp(dsp.copy(stems = next))
+                    },
+                    valueRange = -12f..6f
+                )
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(tokens.canvasBg)) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(bandEnergy[idx].coerceIn(0f, 1f)).background(if (s.mute) tokens.textMuted else tokens.accent))
+                }
+            }
+        }
+    }
+
+    ProCard("Vectorscope, Hardware Route & Protection", "สถานะ Oboe Low-Latency, ค่า Latency จริง และตัวกู้คืน DSP", tokens, alpha) {
+        VectorscopeCanvas(scopeXy32 = scopeXy32, corr = telemetry.corr, lDb = telemetry.lDb, rDb = telemetry.rDb, tokens = tokens)
+        val rows = listOf(
+            "Output Route" to "${routeInfo.routeName} (${routeInfo.routeKind})",
+            "Audio Engine" to "${if (routeInfo.aaudio) "AAudio" else "OpenSL ES"} · ${routeInfo.sharingModeLabel()}",
+            "Sample Rate / Burst" to "${routeInfo.sampleRateHz} Hz / ${routeInfo.burstFrames} frames",
+            "Buffer / Round-Trip" to "${routeInfo.bufferFrames} frames (~${"%.2f".format(routeInfo.latencyMs)} ms)",
+            "DSP CPU / XRuns" to "${routeInfo.dspCpuUs} μs / ${routeInfo.xRuns} xruns",
+            "Pre / Post RMS" to "${"%.1f".format(telemetry.preRmsDb)} / ${"%.1f".format(telemetry.postRmsDb)} dBFS",
+            "True Peak / Crest" to "${"%.1f".format(telemetry.truePeakDb)} dBTP / ${"%.1f".format(telemetry.crestFactorDb)} dB"
+        )
+        rows.forEach { (k, v) ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(tokens.elevated)
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(k, color = tokens.textSecondary, fontSize = 11.sp)
+                Text(v, color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Button(
+            onClick = { NativeAudioBridge.rearmDsp() },
+            colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = tokens.accentFg),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                if (telemetry.faultBypass) "FAULT DETECTED — TAP TO RE-ARM RUST DSP" else "Re-arm Rust DSP Engine",
+                fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+fun ProCard(title: String, subtitle: String?, tokens: AuraThemeTokens, alpha: Float, content: @Composable ColumnScope.() -> Unit) {
+    AuraGlassCard(tokens = tokens, alpha = alpha, paddingValues = PaddingValues(15.dp)) {
+        AuraSectionTitle(title, subtitle, tokens)
+        content()
+    }
+}
+
+@Composable
+fun DspSliderRow(label: String, value: Float, min: Float, max: Float, unit: String, tokens: AuraThemeTokens, onChange: (Float) -> Unit) {
+    Column {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text("${"%.1f".format(value)}$unit", color = tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+        Slider(value = value, onValueChange = onChange, valueRange = min..max)
+    }
+}
+
+@Composable
+private fun ToggleTile(label: String, active: Boolean, tokens: AuraThemeTokens, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.clip(RoundedCornerShape(9.dp))
+            .background(if (active) tokens.accent else tokens.elevated)
+            .border(1.dp, if (active) tokens.accent else tokens.hairline, RoundedCornerShape(9.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 6.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = if (active) tokens.accentFg else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun SmallActionPill(text: String, bg: Color, fg: Color, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, color = fg, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+fun SavePresetDialog(
+    tokens: AuraThemeTokens,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var desc by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = tokens.surface,
+        title = { Text("บันทึก Custom Preset", color = tokens.textPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("ชื่อ Preset") }, singleLine = true)
+                OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("คำอธิบายสั้น (ไม่บังคับ)") }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (name.isNotBlank()) onConfirm(name, desc) },
+                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = tokens.accentFg)
+            ) { Text("บันทึก") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("ยกเลิก", color = tokens.textSecondary) }
+        }
+    )
+}
+
+@Composable
+fun AutoEqImportExportDialog(
+    dsp: DspConfig,
+    preAmpDb: Float,
+    tokens: AuraThemeTokens,
+    onDismiss: () -> Unit,
+    onImport: (DspConfig, Int) -> Unit
+) {
+    val ctx = LocalContext.current
+    var text by remember { mutableStateOf(AuraPresetStorage.exportAutoEqText(dsp, preAmpDb)) }
+    var status by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = tokens.surface,
+        title = { Text("AutoEQ / EqualizerAPO (32-Pt PEQ)", color = tokens.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("วางค่าจาก AutoEQ.app แล้วกด Import หรือคัดลอกค่าปัจจุบันไปใช้งาน", color = tokens.textSecondary, fontSize = 11.sp)
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier.fillMaxWidth().height(180.dp),
+                    textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                )
+                if (status != null) {
+                    Text(status!!, color = tokens.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val (updated, count) = AuraPresetStorage.parseAutoEqText(text, dsp)
+                    if (count > 0) {
+                        onImport(updated, count)
+                    } else {
+                        status = "ไม่พบบรรทัด Filter ของ AutoEQ"
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = tokens.accentFg)
+            ) { Text("Import PEQ") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = {
+                    val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("HANAC-X AutoEQ", text))
+                    status = "คัดลอกลงคลิปบอร์ดแล้ว"
+                }) { Text("Copy", color = tokens.accent) }
+                TextButton(onClick = onDismiss) { Text("ปิด", color = tokens.textSecondary) }
+            }
+        }
+    )
+}

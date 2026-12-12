@@ -31,7 +31,65 @@ object NativeAudioBridge {
     external fun setCaptureMode(enabled: Boolean)
     external fun updateDspVector(vec: FloatArray)
     external fun readTelemetry(outData: FloatArray): Boolean
+    external fun readEngineInfo(outData: FloatArray): Boolean
     external fun rearmDsp()
+}
+
+data class AudioRouteSnapshot(
+    val routeName: String = "System Speaker",
+    val routeKind: String = "SPEAKER",
+    val sampleRateHz: Int = 48000,
+    val burstFrames: Int = 192,
+    val bufferFrames: Int = 384,
+    val exclusive: Boolean = false,
+    val aaudio: Boolean = true,
+    val xRuns: Int = 0,
+    val dspCpuUs: Int = 0,
+    val captureActive: Boolean = false
+) {
+    val latencyMs: Float
+        get() = if (sampleRateHz > 0) (bufferFrames.toFloat() / sampleRateHz.toFloat()) * 1000f else 0f
+}
+
+fun readAudioRouteSnapshot(context: Context, outBuf: FloatArray): AudioRouteSnapshot {
+    NativeAudioBridge.readEngineInfo(outBuf)
+    val am = context.getSystemService(AudioManager::class.java)
+    val outputs = am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) ?: emptyArray()
+    val preferred = outputs.firstOrNull {
+        it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+            it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+    } ?: outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER } ?: outputs.firstOrNull()
+
+    val (kind, fallbackName) = when (preferred?.type) {
+        AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> "USB DAC" to "USB Audio DAC"
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> "3.5mm / WIRED" to "Wired Headphones"
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "BT A2DP" to "Bluetooth Audio"
+        AudioDeviceInfo.TYPE_HDMI -> "HDMI" to "HDMI Output"
+        else -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && preferred?.type == AudioDeviceInfo.TYPE_BLE_HEADSET) {
+                "LE AUDIO" to "Bluetooth LE Audio"
+            } else {
+                "SPEAKER" to "Internal Speaker"
+            }
+        }
+    }
+    val deviceLabel = preferred?.productName?.toString()?.takeIf { it.isNotBlank() } ?: fallbackName
+    return AudioRouteSnapshot(
+        routeName = deviceLabel,
+        routeKind = kind,
+        sampleRateHz = outBuf[0].toInt().coerceAtLeast(8000),
+        burstFrames = outBuf[1].toInt().coerceAtLeast(1),
+        bufferFrames = outBuf[2].toInt().coerceAtLeast(1),
+        exclusive = outBuf[3] > 0.5f,
+        aaudio = outBuf[4] > 0.5f,
+        xRuns = outBuf[5].toInt().coerceAtLeast(0),
+        dspCpuUs = outBuf[6].toInt().coerceAtLeast(0),
+        captureActive = outBuf[7] > 0.5f
+    )
 }
 
 data class RadioStation(

@@ -17,6 +17,64 @@ enum class LabMode(val label: String) {
     QUICK("Quick Lab"), TONE("Tone & EQ"), VOCAL("Vocal & Clarity"),
     DYNAMICS("Bass & Dynamics"), SPATIAL("Spatial & Room"), NEURAL("Neural & Monitor")
 }
+enum class AnalyzerViewMode(val label: String) {
+    RTA_PEQ("64-Band RTA + PEQ"),
+    SCOPE_XY("Vectorscope + Phase")
+}
+enum class PeqFilterType(val code: Int, val shortLabel: String) {
+    PEAKING(0, "PK Peak"),
+    LOW_SHELF(1, "LS Low"),
+    HIGH_SHELF(2, "HS High"),
+    LOW_PASS(3, "LP Cut"),
+    HIGH_PASS(4, "HP Cut")
+}
+
+data class EngineTelemetry(
+    val preRmsDb: Float = -60f,
+    val postRmsDb: Float = -60f,
+    val limGrDb: Float = 0f,
+    val deessGrDb: Float = 0f,
+    val glueGrDb: Float = 0f,
+    val lufsM: Float = -60f,
+    val lufsS: Float = -60f,
+    val lufsI: Float = -60f,
+    val corr: Float = 1f,
+    val lDb: Float = -60f,
+    val rDb: Float = -60f,
+    val bassE: Float = 0f,
+    val midE: Float = 0f,
+    val highE: Float = 0f,
+    val preAmpDb: Float = 0f,
+    val faultBypass: Boolean = false,
+    val truePeakDb: Float = -60f,
+    val crestFactorDb: Float = 0f,
+    val lufsSrcS: Float = -60f,
+    val mbGrLow: Float = 0f,
+    val mbGrMid: Float = 0f,
+    val mbGrHigh: Float = 0f,
+    val deqDg0: Float = 0f,
+    val deqDg1: Float = 0f,
+    val deqDg2: Float = 0f,
+    val deqDg3: Float = 0f,
+    val autoNormDb: Float = 0f
+) {
+    val abLoudnessDeltaDb: Float
+        get() = if (lufsS > -65f && lufsSrcS > -65f) (lufsS - lufsSrcS).coerceIn(-12f, 12f) else 0f
+
+    companion object {
+        fun fromArray(t: FloatArray): EngineTelemetry {
+            if (t.size < 123) return EngineTelemetry()
+            return EngineTelemetry(
+                preRmsDb = t[0], postRmsDb = t[1], limGrDb = t[2], deessGrDb = t[3], glueGrDb = t[4],
+                lufsM = t[5], lufsS = t[6], lufsI = t[7], corr = t[8], lDb = t[9], rDb = t[10],
+                bassE = t[11], midE = t[12], highE = t[13], preAmpDb = t[14], faultBypass = t[15] > 0.5f,
+                truePeakDb = t[112], crestFactorDb = t[113], lufsSrcS = t[114],
+                mbGrLow = t[115], mbGrMid = t[116], mbGrHigh = t[117],
+                deqDg0 = t[118], deqDg1 = t[119], deqDg2 = t[120], deqDg3 = t[121], autoNormDb = t[122]
+            )
+        }
+    }
+}
 
 enum class UiFontScale(val label: String, val scale: Float) {
     COMPACT("เล็ก 92%", 0.92f),
@@ -24,6 +82,25 @@ enum class UiFontScale(val label: String, val scale: Float) {
     LARGE("ใหญ่ 115%", 1.15f),
     EXTRA("ใหญ่พิเศษ 130%", 1.30f)
 }
+
+enum class AppLanguage(val code: String, val label: String) {
+    TH("th", "ไทย"),
+    EN("en", "English"),
+    JA("ja", "日本語")
+}
+
+data class AccentSwatch(val name: String, val color: Color?)
+
+val AURA_ACCENT_SWATCHES = listOf(
+    AccentSwatch("Theme", null),
+    AccentSwatch("Pure White", Color(0xFFFFFFFF)),
+    AccentSwatch("Ice Cyan", Color(0xFF38BDF8)),
+    AccentSwatch("Emerald", Color(0xFF34D399)),
+    AccentSwatch("Tube Amber", Color(0xFFFFB020)),
+    AccentSwatch("Braun Orange", Color(0xFFFF4D00)),
+    AccentSwatch("Crimson", Color(0xFFFF2A2A)),
+    AccentSwatch("Ultraviolet", Color(0xFFA78BFA))
+)
 
 enum class AuraThemeId(val title: String) {
     OLED("OLED Pitch Black"),
