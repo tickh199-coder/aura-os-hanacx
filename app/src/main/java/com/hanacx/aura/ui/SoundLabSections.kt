@@ -732,7 +732,7 @@ private fun DynamicsFullRackSection(
                         .clickable { onUpdateDsp(dsp.copy(loudAutoOn = true, loudTargetLufs = tgt)) }
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
-                ) { Text("$lbl ${if (id == "all") allList.size else allList.count { it.cat == id }}", color = if (sel) tokens.accentFg else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                ) { Text(lbl, color = if (sel) tokens.accentFg else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
             }
         }
     }
