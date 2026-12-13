@@ -102,7 +102,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
     var auroraBright by remember { mutableFloatStateOf(0.85f) }
     var dotGridOn by remember { mutableStateOf(true) }
     var panelAlpha by remember { mutableFloatStateOf(0.84f) }
-    var uiFontScale by remember { mutableStateOf(UiFontScale.STANDARD) }
+    val uiFontScale = UiFontScale.COMPACT   // fixed at the smallest size, no picker
     val appLanguage = I18n.lang
     val i18nCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
 
@@ -181,9 +181,11 @@ fun AuraRootApp(hwSr: Int = 48000) {
 
             val tel = remember { FloatArray(160) }
             val engineInfoBuf = remember { FloatArray(12) }
-            val eqCurve = remember { FloatArray(32) }
-            val spectrum64 = remember { FloatArray(64) }
-            val scopeXy32 = remember { FloatArray(32) }
+            // New array instances every frame: Compose must see a changed parameter, otherwise the analyzer / scope
+            // composables are skipped and only repaint while the user is touching them.
+            var eqCurve by remember { mutableStateOf(FloatArray(32)) }
+            var spectrum64 by remember { mutableStateOf(FloatArray(64)) }
+            var scopeXy32 by remember { mutableStateOf(FloatArray(32)) }
 
             var telemetry by remember { mutableStateOf(EngineTelemetry()) }
             var routeInfo by remember { mutableStateOf(AudioRouteSnapshot(sampleRateHz = hwSr)) }
@@ -193,9 +195,9 @@ fun AuraRootApp(hwSr: Int = 48000) {
                 while (true) {
                     if (NativeAudioBridge.readTelemetry(tel)) {
                         telemetry = EngineTelemetry.fromArray(tel)
-                        tel.copyInto(eqCurve, 0, 16, 48)
-                        tel.copyInto(spectrum64, 0, 48, 112)
-                        tel.copyInto(scopeXy32, 0, 128, 160)
+                        eqCurve = tel.copyOfRange(16, 48)
+                        spectrum64 = tel.copyOfRange(48, 112)
+                        scopeXy32 = tel.copyOfRange(128, 160)
                     }
                     if (frameTick % 15 == 0) {
                         routeInfo = readAudioRouteSnapshot(ctx, engineInfoBuf)
@@ -555,7 +557,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                     onAuroraBright = { auroraBright = it },
                                     onToggleDotGrid = { dotGridOn = it },
                                     onPanelAlpha = { panelAlpha = it },
-                                    onFontScale = { uiFontScale = it }
+                                    onFontScale = { }
                                 )
                             }
                         }

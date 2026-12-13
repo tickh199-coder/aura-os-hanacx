@@ -230,7 +230,7 @@ fun InteractivePeqCanvas(
                         var bestDist = 96f
                         bandsNow.forEachIndexed { idx, b ->
                             val nx = ((ln(b.fc.coerceIn(20f, 20000f)) - logMin) / (logMax - logMin)) * size.width
-                            val ny = size.height * 0.5f - (b.gainDb.coerceIn(-16f, 16f) / 16f) * (size.height * 0.38f)
+                            val ny = size.height * 0.5f - (softDb(b.gainDb) / 16f) * (size.height * 0.38f)
                             val d = hypot(offset.x - nx, offset.y - ny)
                             if (d < bestDist) { bestDist = d; best = idx }
                         }
@@ -245,7 +245,7 @@ fun InteractivePeqCanvas(
                             change.consume()
                             val xNorm = (change.position.x / size.width).coerceIn(0f, 1f)
                             val newFc = exp(logMin + xNorm * (logMax - logMin))
-                            val newGain = (((size.height * 0.5f - change.position.y) / (size.height * 0.38f)) * 16f).coerceIn(-15f, 15f)
+                            val newGain = unSoftDb(((size.height * 0.5f - change.position.y) / (size.height * 0.38f)) * 16f).coerceIn(-15f, 15f)
                             onDragBandNow(active, newFc.roundToInt().toFloat(), (newGain * 10f).roundToInt() / 10f)
                         }
                     },
@@ -295,7 +295,7 @@ fun InteractivePeqCanvas(
             val c = if (idx == 2) tokens.strong.copy(alpha = 0.48f) else tokens.hairline
             drawLine(c, Offset(0f, size.height * ry), Offset(size.width, size.height * ry), stroke)
         }
-        listOf(0.12f to "+12", 0.31f to "+6", 0.5f to "0", 0.69f to "-6", 0.88f to "-12").forEach { (ry, lbl) ->
+        listOf(0.215f to "+12", 0.3575f to "+6", 0.5f to "0", 0.6425f to "-6", 0.785f to "-12").forEach { (ry, lbl) ->
             drawContext.canvas.nativeCanvas.drawText(lbl, 4f, size.height * ry - 4f, textPaint)
         }
         listOf(32f to "32", 64f to "64", 125f to "125", 250f to "250", 500f to "500", 1000f to "1k", 2000f to "2k", 4000f to "4k", 8000f to "8k", 16000f to "16k").forEach { (gf, lbl) ->
@@ -310,7 +310,7 @@ fun InteractivePeqCanvas(
         val lastIdx = (curveDb32.size - 1).coerceAtLeast(1)
         for (i in curveDb32.indices) {
             val x = (i / lastIdx.toFloat()) * size.width
-            val y = midY - (curveDb32[i].coerceIn(-16f, 16f) / 16f) * (size.height * 0.38f)
+            val y = midY - (softDb(curveDb32[i]) / 16f) * (size.height * 0.38f)
             if (i == 0) { path.moveTo(x, y); fillPath.moveTo(x, midY); fillPath.lineTo(x, y) }
             else { path.lineTo(x, y); fillPath.lineTo(x, y) }
         }
@@ -319,7 +319,7 @@ fun InteractivePeqCanvas(
         bands.getOrNull(selectedIdx)?.takeIf { it.enabled }?.let { sb ->
             val br = PeqMath.bandResponse(sb, 160)
             val bp = Path(); bp.moveTo(0f, midY)
-            for (i in br.indices) bp.lineTo(i / (br.size - 1f) * size.width, midY - (br[i].coerceIn(-16f, 16f) / 16f) * (size.height * 0.38f))
+            for (i in br.indices) bp.lineTo(i / (br.size - 1f) * size.width, midY - (softDb(br[i]) / 16f) * (size.height * 0.38f))
             bp.lineTo(size.width, midY); bp.close()
             drawPath(bp, tokens.accent.copy(alpha = 0.14f))
         }
@@ -331,7 +331,7 @@ fun InteractivePeqCanvas(
 
         bands.forEachIndexed { i, b ->
             val nx = ((ln(b.fc.coerceIn(20f, 20000f)) - logMin) / (logMax - logMin)) * size.width
-            val ny = midY - (b.gainDb.coerceIn(-16f, 16f) / 16f) * (size.height * 0.38f)
+            val ny = midY - (softDb(b.gainDb) / 16f) * (size.height * 0.38f)
             val isSel = i == selectedIdx
             if (isSel) {
                 drawCircle(tokens.accent.copy(alpha = 0.26f), radius = 15.dp.toPx(), center = Offset(nx, ny))
@@ -623,4 +623,18 @@ fun LiveSignalMeterBar(levelDb: Float, tokens: AuraThemeTokens, label: String = 
             )
         }
     }
+}
+
+
+/** Display mapping for gain: linear up to +-12 dB, then soft-compressed so the curve/handles can never leave the plot frame. */
+internal fun softDb(x: Float): Float {
+    val a = kotlin.math.abs(x)
+    return if (a <= 12f) x else kotlin.math.sign(x) * (12f + 4f * kotlin.math.tanh((a - 12f) / 4f))
+}
+
+internal fun unSoftDb(v: Float): Float {
+    val a = kotlin.math.abs(v).coerceAtMost(15.99f)
+    if (a <= 12f) return v
+    val u = ((a - 12f) / 4f).coerceAtMost(0.999f)
+    return kotlin.math.sign(v) * (12f + 2f * kotlin.math.ln((1f + u) / (1f - u)))
 }

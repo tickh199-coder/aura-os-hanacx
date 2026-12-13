@@ -158,6 +158,7 @@ object RadioBrowserClient {
 class AuraTrackStreamer(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var decodeJob: Job? = null
+    @Volatile private var generation = 0
 
     /** Pausing is done inside the native engine, so it is silent immediately instead of after the decoded look-ahead drains. */
     @Volatile var isPaused = false
@@ -192,10 +193,16 @@ class AuraTrackStreamer(private val context: Context) {
         onEnded: () -> Unit,
         configureSource: (MediaExtractor) -> Unit
     ) {
-        decodeJob?.cancel()
-        NativeAudioBridge.clearDeck(deck)
+        // The previous decoder must be completely finished before the new one touches the deck; otherwise both
+        // push into the same ring buffer (overlapping audio / nothing playable after a track or station change).
+        val prev = decodeJob
+        prev?.cancel()
+        val myGen = ++generation
         isPaused = false
         decodeJob = scope.launch {
+            prev?.join()
+            if (myGen != generation) return@launch
+            NativeAudioBridge.clearDeck(deck)
             var attempt = 0
             while (isActive) {
                 val finished = decodeOnce(deck, crossfadeMs, configureSource)
@@ -375,7 +382,9 @@ class AuraTrackStreamer(private val context: Context) {
     }
 
     fun stop() {
+        generation++
         decodeJob?.cancel()
+        NativeAudioBridge.clearDeck(0)
         isPaused = false
     }
 }

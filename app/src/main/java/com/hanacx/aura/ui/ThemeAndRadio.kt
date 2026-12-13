@@ -180,11 +180,8 @@ fun ThemeSettings(
             DspSliderRow("Aurora Brightness", auroraBright * 100f, 0f, 100f, "%", tokens) { onBright(it / 100f) }
             ImageSlot(AuraImageKind.BACKGROUND, tokens)
         }
-        Fold(titles[2], tokens, panelAlpha, false, "ความทึบ ขนาดตัวอักษร", "ทึบ ${(panelAlpha * 100).toInt()}%", Icons.Rounded.Tune) {
+        Fold(titles[2], tokens, panelAlpha, false, "ความทึบของแผง", "ทึบ ${(panelAlpha * 100).toInt()}%", Icons.Rounded.Tune) {
             DspSliderRow("Panel Opacity", panelAlpha * 100f, 20f, 100f, "%", tokens) { onAlpha(it / 100f) }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                UiFontScale.entries.forEach { Chip(it.label, it == fontScale, tokens) { onFontScale(it) } }
-            }
         }
         Fold(titles[3], tokens, panelAlpha, false, "รูปปกเพลง", "", Icons.Rounded.Album) { ImageSlot(AuraImageKind.COVER, tokens) }
     }
