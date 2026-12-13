@@ -261,35 +261,41 @@ fun InteractivePeqCanvas(
             )
         )
 
+        // Spectrum as a smooth filled area (Catmull-Rom through the 64 log-spaced bands) + decaying peak-hold trace.
         val count = min(64, spectrum64.size)
-        val slotW = size.width / count.coerceAtLeast(1)
-        val barW = (slotW * 0.68f).coerceAtLeast(1.5f)
-        val peakTrace = Path()
-
-        for (i in 0 until count) {
-            val mag = spectrum64[i].coerceIn(0f, 1f)
-            peakHold[i] = max(mag, peakHold[i] * 0.965f)
-            val pk = peakHold[i]
-            val py = size.height - pk * size.height * 0.80f
-            val bx = i * slotW + (slotW - barW) * 0.5f
-            if (i == 0) peakTrace.moveTo(bx + barW * 0.5f, py) else peakTrace.lineTo(bx + barW * 0.5f, py)
-
-            if (mag > 0.015f) {
-                val barH = mag * size.height * 0.80f
-                drawRoundRect(
-                    color = tokens.accent.copy(alpha = 0.16f + mag * 0.30f),
-                    topLeft = Offset(bx, size.height - barH),
-                    size = Size(barW, barH),
-                    cornerRadius = CornerRadius(2.5f, 2.5f)
-                )
+        if (count >= 2) {
+            val sx = FloatArray(count) { (it + 0.5f) / count * size.width }
+            val sy = FloatArray(count) { i ->
+                val mag = spectrum64[i].coerceIn(0f, 1f)
+                peakHold[i] = max(mag, peakHold[i] * 0.965f)
+                size.height - mag * size.height * 0.80f
             }
+            val area = Path(); val top = Path()
+            area.moveTo(0f, size.height); area.lineTo(sx[0], sy[0]); top.moveTo(sx[0], sy[0])
+            for (i in 0 until count - 1) {
+                val p0 = max(i - 1, 0); val p3 = min(i + 2, count - 1)
+                val c1x = sx[i] + (sx[i + 1] - sx[p0]) / 6f; val c1y = (sy[i] + (sy[i + 1] - sy[p0]) / 6f).coerceIn(0f, size.height)
+                val c2x = sx[i + 1] - (sx[p3] - sx[i]) / 6f; val c2y = (sy[i + 1] - (sy[p3] - sy[i]) / 6f).coerceIn(0f, size.height)
+                area.cubicTo(c1x, c1y, c2x, c2y, sx[i + 1], sy[i + 1]); top.cubicTo(c1x, c1y, c2x, c2y, sx[i + 1], sy[i + 1])
+            }
+            area.lineTo(size.width, size.height); area.close()
+            drawPath(area, Brush.verticalGradient(listOf(tokens.accent.copy(alpha = 0.34f), tokens.accent.copy(alpha = 0.04f))))
+            drawPath(top, tokens.accent.copy(alpha = 0.55f), style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round))
+            val peakTrace = Path()
+            for (i in 0 until count) {
+                val py = size.height - peakHold[i] * size.height * 0.80f
+                if (i == 0) peakTrace.moveTo(sx[i], py) else peakTrace.lineTo(sx[i], py)
+            }
+            drawPath(peakTrace, Color.White.copy(alpha = 0.32f), style = Stroke(width = 0.9.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 5f))))
         }
-        drawPath(peakTrace, tokens.accent.copy(alpha = 0.45f), style = Stroke(width = 1.dp.toPx()))
 
         listOf(0.12f, 0.31f, 0.5f, 0.69f, 0.88f).forEachIndexed { idx, ry ->
             val stroke = if (idx == 2) 1.2.dp.toPx() else 0.7.dp.toPx()
             val c = if (idx == 2) tokens.strong.copy(alpha = 0.48f) else tokens.hairline
             drawLine(c, Offset(0f, size.height * ry), Offset(size.width, size.height * ry), stroke)
+        }
+        listOf(0.12f to "+12", 0.31f to "+6", 0.5f to "0", 0.69f to "-6", 0.88f to "-12").forEach { (ry, lbl) ->
+            drawContext.canvas.nativeCanvas.drawText(lbl, 4f, size.height * ry - 4f, textPaint)
         }
         listOf(32f to "32", 64f to "64", 125f to "125", 250f to "250", 500f to "500", 1000f to "1k", 2000f to "2k", 4000f to "4k", 8000f to "8k", 16000f to "16k").forEach { (gf, lbl) ->
             val gx = ((ln(gf) - logMin) / (logMax - logMin)) * size.width
@@ -309,7 +315,15 @@ fun InteractivePeqCanvas(
         }
         fillPath.lineTo(size.width, midY)
         fillPath.close()
+        bands.getOrNull(selectedIdx)?.takeIf { it.enabled }?.let { sb ->
+            val br = PeqMath.bandResponse(sb, 160)
+            val bp = Path(); bp.moveTo(0f, midY)
+            for (i in br.indices) bp.lineTo(i / (br.size - 1f) * size.width, midY - (br[i].coerceIn(-16f, 16f) / 16f) * (size.height * 0.38f))
+            bp.lineTo(size.width, midY); bp.close()
+            drawPath(bp, tokens.accent.copy(alpha = 0.14f))
+        }
         drawPath(fillPath, Brush.verticalGradient(listOf(tokens.accent.copy(alpha = 0.25f), Color.Transparent)))
+        drawPath(path, tokens.accent.copy(alpha = 0.28f), style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round))
         drawPath(path, tokens.accent, style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round))
 
         bands.forEachIndexed { i, b ->
