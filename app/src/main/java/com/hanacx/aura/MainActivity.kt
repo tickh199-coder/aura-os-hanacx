@@ -456,6 +456,9 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                                 trimDb = dsp.manualTrimDb,
                                                 sampleRate = hwSr,
                                                 errorMsg = captureError,
+                                                bypass = dsp.bypass,
+                                                onBypass = { dsp = dsp.copy(bypass = it) },
+                                                onOpenLab = { currentTab = AuraTab.DSP },
                                                 tokens = tokens,
                                                 alpha = panelAlpha,
                                                 onSelectMode = { captureMode = it },
@@ -664,6 +667,20 @@ fun AuraMiniPlayer(
     }
 }
 
+private data class SupportedApp(val name: String, val pkg: String)
+private val CAPTURE_APPS = listOf(
+    SupportedApp("Spotify", "com.spotify.music"), SupportedApp("YouTube Music", "com.google.android.apps.youtube.music"),
+    SupportedApp("YouTube", "com.google.android.youtube"), SupportedApp("Apple Music", "com.apple.android.music"),
+    SupportedApp("Amazon Music", "com.amazon.mp3"), SupportedApp("Deezer", "deezer.android.app"),
+    SupportedApp("SoundCloud", "com.soundcloud.android"), SupportedApp("TIDAL", "com.aspiro.tidal"),
+    SupportedApp("JOOX", "com.tencent.ibg.joox"), SupportedApp("Brave", "com.brave.browser"),
+    SupportedApp("Chrome", "com.android.chrome"), SupportedApp("Netflix", "com.netflix.mediaclient"),
+    SupportedApp("VLC", "org.videolan.vlc"), SupportedApp("Poweramp", "com.maxmpz.audioplayer")
+)
+private data class ShieldRow(val title: String, val sub: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
+
+/** Capture page laid out like the web build (hero ring + consent, live card, supported apps, protection list). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CaptureScreen(
     active: Boolean,
@@ -674,63 +691,232 @@ fun CaptureScreen(
     trimDb: Float,
     sampleRate: Int,
     errorMsg: String?,
+    bypass: Boolean,
     tokens: AuraThemeTokens,
     alpha: Float,
     onSelectMode: (ExternalCaptureMode) -> Unit,
     onTrimChange: (Float) -> Unit,
+    onBypass: (Boolean) -> Unit,
+    onOpenLab: () -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit
 ) {
+    var consent by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var note by remember { mutableStateOf<String?>(null) }
+    var showBlocked by remember { mutableStateOf(false) }
+    var startedAt by remember { mutableLongStateOf(0L) }
+    var now by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(active) {
+        if (active) {
+            startedAt = System.currentTimeMillis()
+            while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(500) }
+        }
+    }
+    val level = ((inputLevelDb + 60f) / 60f).coerceIn(0f, 1f)
+    val phase by androidx.compose.animation.core.rememberInfiniteTransition(label = "ring").animateFloat(
+        0f, (Math.PI * 2).toFloat(),
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(2600, easing = androidx.compose.animation.core.LinearEasing)), label = "ringPhase"
+    )
+    val title = when {
+        active -> "กำลังปรับเสียงสด"
+        !consent -> "ยอมรับเงื่อนไขก่อนเริ่ม"
+        else -> "พร้อมจับเสียง"
+    }
+    val sub = when {
+        active -> "เสียงจากแอปอื่นกำลังผ่าน DSP ของ AURA"
+        errorMsg != null -> errorMsg
+        else -> "เปิดเพลงในแอปอื่นไว้ แล้วกดปุ่มกลางวงแหวน"
+    }
+    val warn = Color(0xFFF59E0B)
+
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            AuraGlassCard(tokens = tokens, alpha = alpha, activeGlow = active, paddingValues = PaddingValues(16.dp)) {
-                AuraSectionTitle("จับเสียงนอกแอปแบบเรียลไทม์", "ส่งเสียงจาก Spotify, YouTube, เกม หรือ Line-In เข้า C++26 + Rust DSP 64-bit", tokens)
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ExternalCaptureMode.entries.forEach { m ->
-                        val sel = m == mode
-                        Box(
-                            Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                                .background(if (sel) tokens.accent else tokens.elevated)
-                                .border(1.dp, if (sel) tokens.accent else tokens.hairline, RoundedCornerShape(10.dp))
-                                .clickable(enabled = !active) { onSelectMode(m) }
-                                .padding(vertical = 10.dp, horizontal = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(m.label, color = if (sel) tokens.accentFg else tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        }
-                    }
-                }
-
-                Text(
-                    "Pipeline: ${sampleRate / 1000} kHz → ${routeInfo.routeKind} (${"%.1f".format(routeInfo.latencyMs)} ms) · 7 Hz DC Guard",
-                    color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp
-                )
-
-                LiveSignalMeterBar(levelDb = inputLevelDb, tokens = tokens, label = "CAPTURE INPUT LEVEL")
-
-                DspSliderRow("Input Trim Gain", trimDb, -12f, 12f, " dB", tokens, onTrimChange)
-
-                if (errorMsg != null) {
-                    Text(errorMsg, color = Color(0xFFE5484D), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                }
-
-                Button(
-                    onClick = { if (active) onStop() else onStart() },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (active) Color(0xFFE5484D) else tokens.accent,
-                        contentColor = if (active) Color.White else tokens.accentFg
-                    ),
-                    shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (active) "หยุดจับเสียงภายนอก" else "เริ่มจับเสียงเข้า HANAC-X DSP", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Column(Modifier.padding(horizontal = 4.dp)) {
+                Text("จับเสียงแอปอื่น", color = tokens.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("เล่นเพลงจากแอปอื่น แล้วปรับเสียงในนี้แบบสด", color = tokens.textSecondary, fontSize = 11.sp)
+            }
+        }
+        if (note != null) {
+            item {
+                val shape = RoundedCornerShape(14.dp)
+                Row(Modifier.fillMaxWidth().clip(shape).background(tokens.surface.copy(alpha = alpha)).border(1.dp, warn.copy(alpha = 0.55f), shape).padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                    Icon(Icons.Rounded.Info, null, tint = warn, modifier = Modifier.size(18.dp))
+                    Text(note!!, color = tokens.textPrimary, fontSize = 12.sp)
                 }
             }
         }
-
+        item {
+            AuraGlassCard(tokens = tokens, alpha = alpha, activeGlow = active, paddingValues = PaddingValues(16.dp)) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth(0.74f).widthIn(max = 280.dp).aspectRatio(1f), contentAlignment = Alignment.Center) {
+                        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                            val k = size.minDimension / 240f
+                            val c = center
+                            drawCircle(tokens.hairline, 68f * k, c, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5f * k))
+                            for (i in 0 until 64) {
+                                val ang = i / 64f * (Math.PI * 2).toFloat() - (Math.PI / 2).toFloat()
+                                val dir = Offset(kotlin.math.cos(ang), kotlin.math.sin(ang))
+                                val len = (3f + 5f * kotlin.math.abs(kotlin.math.sin(i * 0.42f))) * k
+                                val wave = if (active) (0.55f + 0.45f * kotlin.math.sin(i * 0.42f + phase)) * level else 0f
+                                val ext = len + wave * 14f * k
+                                val a = if (active) (0.35f + 0.65f * (wave * 1.4f).coerceIn(0f, 1f)) else 0.28f
+                                drawLine(tokens.accent.copy(alpha = a), c + dir * (80f * k), c + dir * (80f * k + ext), 2.6f * k, androidx.compose.ui.graphics.StrokeCap.Round)
+                            }
+                        }
+                        Box(
+                            Modifier.fillMaxSize(0.36f).clip(CircleShape)
+                                .background(tokens.accent.copy(alpha = if (!active && !consent) 0.42f else 1f))
+                                .clickable {
+                                    if (active) { note = null; onStop() }
+                                    else if (!consent) note = "ติ๊กยอมรับเงื่อนไขก่อน จึงจะขออนุญาตจับเสียงได้"
+                                    else { note = null; onStart() }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(if (active) Icons.Rounded.Stop else Icons.Rounded.PowerSettingsNew, if (active) "หยุดจับเสียง" else "ขออนุญาตและเริ่มจับเสียง",
+                                tint = tokens.accentFg, modifier = Modifier.size(34.dp))
+                        }
+                    }
+                }
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(title, color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(sub, color = if (errorMsg != null && !active) Color(0xFFE5484D) else tokens.textSecondary, fontSize = 11.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+                if (!active) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ExternalCaptureMode.entries.forEach { m ->
+                            val sel = m == mode
+                            Box(
+                                Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (sel) tokens.accent else tokens.elevated)
+                                    .border(1.dp, if (sel) tokens.accent else tokens.hairline, RoundedCornerShape(10.dp))
+                                    .clickable { onSelectMode(m) }.padding(vertical = 9.dp, horizontal = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) { Text(m.label, color = if (sel) tokens.accentFg else tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+                        }
+                    }
+                    val cShape = RoundedCornerShape(16.dp)
+                    Row(
+                        Modifier.fillMaxWidth().clip(cShape)
+                            .background(if (consent) tokens.accent.copy(alpha = 0.08f) else Color.Transparent)
+                            .border(1.dp, if (consent) tokens.accent.copy(alpha = 0.55f) else tokens.hairline, cShape)
+                            .clickable { consent = !consent; note = null }.padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            Modifier.size(24.dp).clip(RoundedCornerShape(8.dp)).background(if (consent) tokens.accent else Color.Transparent)
+                                .border(1.5.dp, if (consent) tokens.accent else tokens.textMuted, RoundedCornerShape(8.dp)),
+                            contentAlignment = Alignment.Center
+                        ) { if (consent) Icon(Icons.Rounded.Check, null, tint = tokens.accentFg, modifier = Modifier.size(16.dp)) }
+                        Text("ฉันยินยอมให้ AURA OS รับเสียงที่กำลังเล่นจากแอปอื่น เพื่อนำมาปรับแต่งในเครื่องนี้เท่านั้น", color = tokens.textPrimary, fontSize = 12.sp)
+                    }
+                }
+                Text(
+                    "ไม่อ่านหน้าจอหรือข้อความ · ไม่บันทึก · ไม่อัปโหลด\nAndroid จะขอสิทธิ์จับเสียงจากระบบก่อนเริ่มทุกครั้ง",
+                    color = tokens.textMuted, fontSize = 10.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
         if (active) {
             item {
-                DualNeedleVuMeter(telemetry.lDb, telemetry.rDb, telemetry.corr, tokens)
+                AuraGlassCard(tokens = tokens, alpha = alpha, activeGlow = false, paddingValues = PaddingValues(16.dp)) {
+                    val sec = ((now - startedAt) / 1000).coerceAtLeast(0)
+                    Row(Modifier.fillMaxWidth()) {
+                        listOf(
+                            "%d:%02d".format(sec / 60, sec % 60) to "เวลา",
+                            (if (inputLevelDb <= -90f) "-∞" else "%.1f".format(inputLevelDb)) to "ระดับ dB",
+                            "%.1f".format(sampleRate / 1000f) to "kHz"
+                        ).forEach { (v, l) ->
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(v, color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                                Text(l, color = tokens.textSecondary, fontSize = 10.sp)
+                            }
+                        }
+                    }
+                    LiveSignalMeterBar(levelDb = inputLevelDb, tokens = tokens, label = "CAPTURE INPUT LEVEL")
+                    DspSliderRow("ระดับเสียงหลังปรับแต่ง", trimDb, -12f, 12f, " dB", tokens, onTrimChange)
+                    Text("ใช้กับทั้งเสียงที่แต่งแล้วและเสียงต้นฉบับ ความดังจึงเท่ากันตอนสลับเทียบ", color = tokens.textMuted, fontSize = 10.sp)
+                    val segShape = RoundedCornerShape(14.dp)
+                    Row(Modifier.fillMaxWidth().clip(segShape).background(tokens.hairline).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        listOf(false to "เสียงที่แต่งแล้ว", true to "เสียงต้นฉบับ").forEach { (v, l) ->
+                            val on = bypass == v
+                            Box(
+                                Modifier.weight(1f).clip(RoundedCornerShape(11.dp)).background(if (on) tokens.surface else Color.Transparent)
+                                    .clickable { onBypass(v) }.padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) { Text(l, color = if (on) tokens.textPrimary else tokens.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tokens.elevated).clickable { onOpenLab() }.padding(vertical = 11.dp),
+                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Tune, null, tint = tokens.textPrimary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("ปรับ EQ ใน Sound Lab", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Text("Pipeline: ${sampleRate / 1000} kHz → ${routeInfo.routeKind} (${"%.1f".format(routeInfo.latencyMs)} ms)", color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                }
+            }
+            item { DualNeedleVuMeter(telemetry.lDb, telemetry.rDb, telemetry.corr, tokens) }
+        }
+        item {
+            AuraGlassCard(tokens = tokens, alpha = alpha, activeGlow = false, paddingValues = PaddingValues(16.dp)) {
+                Text("แอปที่จับเสียงได้", color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("ตัวอย่างที่รองรับ — แอปเสียงและวิดีโอทั่วไป", color = tokens.textSecondary, fontSize = 11.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CAPTURE_APPS.forEach { a ->
+                        var h = 0
+                        for (ch in a.pkg) h = (h * 31 + ch.code) % 360
+                        Row(
+                            Modifier.clip(CircleShape).border(1.dp, tokens.hairline, CircleShape).padding(start = 4.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(Modifier.size(28.dp).clip(CircleShape).background(Color.hsv(h.toFloat(), 0.42f, 0.45f)), contentAlignment = Alignment.Center) {
+                                Text(a.name.take(1).uppercase(), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Text(a.name, color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            AuraGlassCard(tokens = tokens, alpha = alpha, activeGlow = false, paddingValues = PaddingValues(16.dp)) {
+                Row(Modifier.fillMaxWidth().clickable { showBlocked = !showBlocked }, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(tokens.accent.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.VerifiedUser, null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("ปกป้องให้อัตโนมัติ", color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("แอปการเงินและข้อมูลส่วนตัวจะไม่ถูกจับเสียง", color = tokens.textSecondary, fontSize = 11.sp)
+                    }
+                    Icon(if (showBlocked) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = tokens.textMuted)
+                }
+                if (showBlocked) {
+                    listOf(
+                        ShieldRow("การเงิน", "แอปธนาคาร วอลเล็ต คริปโต หุ้น", Icons.Rounded.AccountBalance),
+                        ShieldRow("ข้อมูลยืนยันตัวตน", "รหัสผ่าน OTP ยืนยันตัวตน ราชการ", Icons.Rounded.Key),
+                        ShieldRow("การสื่อสารส่วนตัว", "โทร แชต ประชุมออนไลน์", Icons.Rounded.ChatBubble),
+                        ShieldRow("ความปลอดภัยของเครื่อง", "ควบคุมระยะไกล VPN แอปเสี่ยง", Icons.Rounded.GppMaybe)
+                    ).forEach { r ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(Color(0xFFEF4444).copy(alpha = 0.13f)), contentAlignment = Alignment.Center) {
+                                Icon(r.icon, null, tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
+                            }
+                            Column {
+                                Text(r.title, color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(r.sub, color = tokens.textSecondary, fontSize = 10.sp)
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("แอปติดตั้งนอกสโตร์", "แชร์ทั้งหน้าจอ").forEach {
+                            Text(it, color = tokens.textSecondary, fontSize = 10.sp,
+                                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(tokens.elevated).padding(horizontal = 10.dp, vertical = 5.dp))
+                        }
+                    }
+                }
             }
         }
     }
