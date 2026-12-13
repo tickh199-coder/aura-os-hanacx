@@ -1,7 +1,7 @@
 name: Build AURA OS Native APK
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, "claude/**" ]
   workflow_dispatch:
 
 permissions:
