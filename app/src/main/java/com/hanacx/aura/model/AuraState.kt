@@ -222,6 +222,7 @@ data class DspConfig(
     val monitorGainDb: Float = 0f,
     val loudnessMatchOn: Boolean = true,
     val limiterOn: Boolean = true,
+    val advLookahead: Boolean = true,
     val truePeakOn: Boolean = true,
     val limiterCeilDb: Float = -0.3f,
     val advReleaseMs: Float = 80f,
@@ -297,7 +298,7 @@ data class DspConfig(
         putB(bypass); putB(autoPreampOn); put(manualTrimDb)
         put(bassDb); put(bassFreq); put(midDb); put(trebleDb); put(mudCutDb); put(clarityDb)
         putB(deEsserOn); put(deEsserThreshDb); put(deEsserDepthDb); put(bassEnhancePct); put(monitorGainDb)
-        putB(loudnessMatchOn); putB(limiterOn); putB(truePeakOn); put(limiterCeilDb); put(advReleaseMs)
+        putB(loudnessMatchOn); putB(limiterOn && advLookahead); putB(truePeakOn); put(limiterCeilDb); put(advReleaseMs)
         putB(limAdaptive); put(limClipPct); put(exciterPct); put(exciterFreq); put(exciterWarmthPct); put(airPct)
         put(vbassPct); put(vbassFreq); put(vbassWarmthPct)
         put(gluePct); put(glueAttackMs); put(glueReleaseMs); put(glueMixPct); put(glueScHz); put(glueMakeupDb)

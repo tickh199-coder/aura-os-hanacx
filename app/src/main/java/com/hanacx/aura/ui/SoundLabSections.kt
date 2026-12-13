@@ -785,6 +785,17 @@ private fun DynamicsFullRackSection(
         }
         DspSliderRow("Limiter Ceiling", dsp.limiterCeilDb, -6f, -0.1f, " dBTP", tokens) { onUpdateDsp(dsp.copy(limiterCeilDb = it)) }
         DspSliderRow("Release Time", dsp.advReleaseMs, 20f, 400f, " ms", tokens) { onUpdateDsp(dsp.copy(advReleaseMs = it)) }
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(tokens.elevated).padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Lookahead Limiter", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text(if (dsp.limiterOn && dsp.advLookahead) "Active" else "Off", color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+            }
+            Box(
+                Modifier.clip(RoundedCornerShape(8.dp)).background(if (dsp.advLookahead) tokens.accent else tokens.hairline)
+                    .clickable { onUpdateDsp(dsp.copy(advLookahead = !dsp.advLookahead)) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) { Text(if (dsp.advLookahead) "ON" else "OFF", color = if (dsp.advLookahead) tokens.accentFg else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+        }
         DspSliderRow("Soft Clipper Drive", dsp.limClipPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(limClipPct = it)) }
         DspSliderRow("Monitor Gain", dsp.monitorGainDb, -12f, 6f, " dB", tokens) { onUpdateDsp(dsp.copy(monitorGainDb = it)) }
         DspSliderRow("Speaker Guard HPF", dsp.speakerGuardHz, 10f, 160f, " Hz", tokens) { onUpdateDsp(dsp.copy(speakerGuardHz = it)) }

@@ -129,6 +129,7 @@ object AuraPresetStorage {
         put("monitorGainDb", d.monitorGainDb.toDouble())
         put("loudnessMatchOn", d.loudnessMatchOn)
         put("limiterOn", d.limiterOn)
+        put("advLookahead", d.advLookahead)
         put("truePeakOn", d.truePeakOn)
         put("limiterCeilDb", d.limiterCeilDb.toDouble())
         put("advReleaseMs", d.advReleaseMs.toDouble())
@@ -273,6 +274,7 @@ object AuraPresetStorage {
             monitorGainDb = o.optDouble("monitorGainDb", def.monitorGainDb.toDouble()).toFloat(),
             loudnessMatchOn = o.optBoolean("loudnessMatchOn", def.loudnessMatchOn),
             limiterOn = o.optBoolean("limiterOn", def.limiterOn),
+            advLookahead = o.optBoolean("advLookahead", def.advLookahead),
             truePeakOn = o.optBoolean("truePeakOn", def.truePeakOn),
             limiterCeilDb = o.optDouble("limiterCeilDb", def.limiterCeilDb.toDouble()).toFloat(),
             advReleaseMs = o.optDouble("advReleaseMs", def.advReleaseMs.toDouble()).toFloat(),
