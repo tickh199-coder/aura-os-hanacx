@@ -249,6 +249,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                 if (idx !in list.indices) { isPlaying = false; return }
                 appCapture.stop(); captureActive = false
                 activeIdx = idx; activeRadio = null; isPlaying = true
+                TrackArt.current = list[idx].uri
                 PlayClock.restart(++playToken)
                 streamer.playUri(list[idx].uri, deck = 0, onEnded = { playTrackAt(idx + 1) })   // auto-next
                 startFgService(list[idx].title, "HANAC-X 64-bit DSP")
@@ -442,6 +443,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                             ExploreSubTab.RADIO -> RadioScreen(activeRadio?.url, tokens, panelAlpha) { st ->
                                                 appCapture.stop(); captureActive = false
                                                 activeRadio = st; activeIdx = -1; isPlaying = true
+                                                TrackArt.current = null
                                                 streamer.playUrl(st.url)
                                                 startFgService(st.name, "LIVE RADIO")
                                             }

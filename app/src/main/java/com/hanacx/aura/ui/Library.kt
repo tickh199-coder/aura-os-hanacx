@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hanacx.aura.model.AuraThemeTokens
@@ -207,11 +208,15 @@ fun LibraryScreen(
         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(shown) { (i, t) ->
                 val shape = RoundedCornerShape(12.dp)
-                Column(Modifier.fillMaxWidth().clip(shape).background(tokens.surface.copy(alpha = alpha))
-                    .border(1.dp, if (i == activeIdx) tokens.accent else tokens.hairline, shape).clickable { onPlay(i) }.padding(12.dp)) {
-                    Text(t.title, color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(listOf(t.artist, t.format).filter { it.isNotBlank() }.joinToString(" • ") + if (t.lrc != null) " • LRC" else "",
-                        color = tokens.textSecondary, fontSize = 11.sp, maxLines = 1)
+                Row(Modifier.fillMaxWidth().clip(shape).background(tokens.surface.copy(alpha = alpha))
+                    .border(1.dp, if (i == activeIdx) tokens.accent else tokens.hairline, shape).clickable { onPlay(i) }.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TrackThumb(t.uri, 44.dp, tokens)
+                    Column(Modifier.weight(1f)) {
+                        Text(t.title, color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(listOf(t.artist, t.format).filter { it.isNotBlank() }.joinToString(" • ") + if (t.lrc != null) " • LRC" else "",
+                            color = tokens.textSecondary, fontSize = 11.sp, maxLines = 1)
+                    }
                 }
             }
         }

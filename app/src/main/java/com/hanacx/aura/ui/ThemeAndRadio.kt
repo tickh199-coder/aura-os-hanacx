@@ -75,10 +75,56 @@ fun AuraBackgroundImage(tokens: AuraThemeTokens) {
     }
 }
 
+/** Embedded cover art of local tracks (ID3 / FLAC picture / MP4 covr), decoded off the main thread and cached. */
+object TrackArt {
+    private val art = mutableStateMapOf<String, ImageBitmap>()
+    private val tried = HashSet<String>()
+    /** The track currently playing (set by the player); AuraCover shows its embedded picture first. */
+    var current by mutableStateOf<Uri?>(null)
+
+    fun get(uri: Uri?): ImageBitmap? = uri?.let { art[it.toString()] }
+
+    suspend fun ensure(ctx: Context, uri: Uri) {
+        val key = uri.toString()
+        synchronized(tried) { if (!tried.add(key)) return }
+        val bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val r = android.media.MediaMetadataRetriever()
+                try {
+                    r.setDataSource(ctx, uri)
+                    val b = r.embeddedPicture ?: return@runCatching null
+                    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(b, 0, b.size, o)
+                    var sample = 1
+                    while (o.outWidth / sample > 768 || o.outHeight / sample > 768) sample *= 2
+                    BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+                } finally { runCatching { r.release() } }
+            }.getOrNull()
+        }
+        if (bmp != null) art[key] = bmp
+    }
+}
+
 @Composable
 fun AuraCover(modifier: Modifier) {
-    AuraImages.get(AuraImageKind.COVER)?.let {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val uri = TrackArt.current
+    androidx.compose.runtime.LaunchedEffect(uri) { if (uri != null) TrackArt.ensure(ctx, uri) }
+    (TrackArt.get(uri) ?: AuraImages.get(AuraImageKind.COVER))?.let {
         Image(it, null, modifier.clip(CircleShape), contentScale = ContentScale.Crop)
+    }
+}
+
+/** Small rounded cover thumbnail for list rows; empty (invisible) until/unless the file has embedded art. */
+@Composable
+fun TrackThumb(uri: Uri, size: androidx.compose.ui.unit.Dp, tokens: AuraThemeTokens) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(uri) { TrackArt.ensure(ctx, uri) }
+    val shape = RoundedCornerShape(8.dp)
+    Box(Modifier.size(size).clip(shape).background(tokens.elevated).border(1.dp, tokens.hairline, shape), contentAlignment = Alignment.Center) {
+        val b = TrackArt.get(uri)
+        if (b != null) Image(b, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else androidx.compose.material3.Icon(Icons.Rounded.Album, null, tint = tokens.textMuted, modifier = Modifier.size(size * 0.55f))
     }
 }
 
