@@ -3,6 +3,12 @@ package com.hanacx.aura.ui
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -601,46 +607,94 @@ private fun ToneAnd32PeqSection(
             }
         )
 
+        val isoThird = remember { floatArrayOf(20f,25f,31.5f,40f,50f,63f,80f,100f,125f,160f,200f,250f,315f,400f,500f,630f,800f,1000f,1250f,1600f,2000f,2500f,3150f,4000f,5000f,6300f,8000f,10000f,12500f,16000f,20000f) }
+        val isThird = dsp.peqBands.size == 31 && dsp.peqBands.indices.all { kotlin.math.abs(dsp.peqBands[it].fc - isoThird[it]) < 0.01f }
+        var savedClassic by remember { mutableStateOf<List<PeqBand>?>(null) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            SmallActionPill("+ Add Band (${dsp.peqBands.size}/32)", tokens.accent, tokens.accentFg, Modifier.weight(1f)) {
-                if (dsp.peqBands.size < 32) {
+            SmallActionPill("+ เพิ่มจุด PEQ (${dsp.peqBands.size}/32)", tokens.accent, tokens.accentFg, Modifier.weight(1.2f)) {
+                if (dsp.peqBands.size < 32 && !isThird) {
                     val next = dsp.peqBands + PeqBand(enabled = true, type = 0, fc = 2500f, gainDb = 0f, q = 2.0f)
                     onUpdateDsp(dsp.copy(peqBands = next))
                     onSelectPeq(next.lastIndex)
                 }
             }
-            SmallActionPill("- Remove", tokens.elevated, tokens.textPrimary, Modifier.weight(0.75f)) {
-                if (dsp.peqBands.size > 1) {
-                    val idx = selectedPeq.coerceIn(0, dsp.peqBands.lastIndex)
-                    val next = dsp.peqBands.toMutableList().apply { removeAt(idx) }
-                    onUpdateDsp(dsp.copy(peqBands = next))
-                    onSelectPeq(idx.coerceIn(0, next.lastIndex))
+            SmallActionPill("1/3 Oct · 31", if (isThird) tokens.accent else tokens.elevated, if (isThird) tokens.accentFg else tokens.textPrimary, Modifier.weight(1f)) {
+                if (!isThird) {
+                    savedClassic = dsp.peqBands
+                    onUpdateDsp(dsp.copy(peqBands = isoThird.map { PeqBand(enabled = true, type = 0, fc = it, gainDb = 0f, q = 4.32f) }))
+                    onSelectPeq(0)
                 }
+            }
+            if (isThird) SmallActionPill("จุดอิสระ", tokens.elevated, tokens.textPrimary, Modifier.weight(0.9f)) {
+                onUpdateDsp(dsp.copy(peqBands = savedClassic ?: listOf(PeqBand(true, 0, 1000f, 0f, 1.41f))))
+                onSelectPeq(0)
             }
             SmallActionPill("Flat", tokens.elevated, tokens.textSecondary, Modifier.weight(0.6f)) {
                 onUpdateDsp(dsp.copy(peqBands = dsp.peqBands.map { it.copy(gainDb = 0f) }))
             }
-            SmallActionPill("AutoEQ", tokens.elevated, tokens.accent, Modifier.weight(0.7f)) {
-                onOpenAutoEq()
-            }
+            SmallActionPill("AutoEQ", tokens.elevated, tokens.accent, Modifier.weight(0.7f)) { onOpenAutoEq() }
         }
 
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            dsp.peqBands.forEachIndexed { idx, band ->
-                val sel = idx == selectedPeq
-                val fcTxt = if (band.fc >= 1000f) "${"%.1f".format(band.fc / 1000f)}k" else "${band.fc.roundToInt()}"
-                Box(
-                    Modifier.clip(RoundedCornerShape(8.dp))
-                        .background(if (sel) tokens.accent else tokens.elevated)
-                        .border(1.dp, if (band.enabled) tokens.strong else tokens.hairline, RoundedCornerShape(8.dp))
-                        .clickable { onSelectPeq(idx) }
-                        .padding(horizontal = 9.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        "#${idx + 1} $fcTxt",
-                        color = if (sel) tokens.accentFg else if (band.enabled) tokens.textPrimary else tokens.textMuted,
-                        fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold
+        if (!isThird) dsp.peqBands.forEachIndexed { idx, b ->
+            fun upd(nb: PeqBand) { val n = dsp.peqBands.toMutableList(); n[idx] = nb; onUpdateDsp(dsp.copy(peqBands = n)) }
+            val sel = idx == selectedPeq
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .background(if (sel) tokens.elevated else tokens.elevated.copy(alpha = 0.55f))
+                    .border(1.dp, if (sel) tokens.accent else tokens.hairline, RoundedCornerShape(10.dp))
+                    .clickable { onSelectPeq(idx) }
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        Modifier.size(28.dp).clip(RoundedCornerShape(8.dp))
+                            .background(if (b.enabled) tokens.accent else tokens.hairline)
+                            .clickable { upd(b.copy(enabled = !b.enabled)) },
+                        contentAlignment = Alignment.Center
+                    ) { Text("#${idx + 1}", color = if (b.enabled) tokens.accentFg else tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                    Box(
+                        Modifier.clip(RoundedCornerShape(8.dp)).background(tokens.hairline)
+                            .clickable { upd(b.copy(type = (b.type + 1) % PeqFilterType.entries.size)) }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    ) { Text(PeqFilterType.entries.first { it.code == b.type }.shortLabel.take(2), color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                    Text("Fc", color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                    PeqNumField(b.fc, 20f, 20000f, 0, tokens, Modifier.width(60.dp)) { upd(b.copy(fc = it)) }
+                    Text("Hz", color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text("Q", color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                    PeqNumField(b.q, 0.2f, 12f, 2, tokens, Modifier.width(52.dp)) { upd(b.copy(q = it)) }
+                    Box(
+                        Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(tokens.hairline)
+                            .clickable {
+                                if (dsp.peqBands.size > 1) {
+                                    val n = dsp.peqBands.toMutableList().apply { removeAt(idx) }
+                                    onUpdateDsp(dsp.copy(peqBands = n)); onSelectPeq(idx.coerceIn(0, n.lastIndex))
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) { Text("✕", color = Color(0xFFF87171), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Slider(
+                        value = b.gainDb.coerceIn(-15f, 15f),
+                        onValueChange = { upd(b.copy(gainDb = (it * 10f).roundToInt() / 10f)) },
+                        valueRange = -15f..15f,
+                        modifier = Modifier.weight(1f).height(24.dp)
                     )
+                    Text("${if (b.gainDb >= 0) "+" else ""}${"%.1f".format(b.gainDb)} dB", color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(60.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                }
+            }
+        } else {
+            Text("โหมด 1/3 Oct: 31 ย่านตามมาตรฐาน ISO • เลือกย่านจากกราฟหรือแถบด้านล่าง", color = tokens.textSecondary, fontSize = 11.sp)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                dsp.peqBands.forEachIndexed { idx, band ->
+                    val sel = idx == selectedPeq
+                    val fcTxt = if (band.fc >= 1000f) "${"%.1f".format(band.fc / 1000f)}k" else "${band.fc.roundToInt()}"
+                    Box(Modifier.clip(RoundedCornerShape(8.dp)).background(if (sel) tokens.accent else tokens.elevated)
+                        .clickable { onSelectPeq(idx) }.padding(horizontal = 9.dp, vertical = 6.dp)) {
+                        Text("$fcTxt ${"%+.1f".format(band.gainDb)}", color = if (sel) tokens.accentFg else tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -1317,5 +1371,27 @@ private fun ImpulseResponseCard(tokens: AuraThemeTokens, alpha: Float) {
             }
             Text("Latency 512 samples (≈10.7 ms @ 48 kHz) · ปิดอัตโนมัติตอนกดค้างฟังต้นฉบับ (A/B)", color = tokens.textMuted, fontSize = 10.sp)
         }
+    }
+}
+
+
+@Composable
+private fun PeqNumField(value: Float, min: Float, max: Float, decimals: Int, tokens: AuraThemeTokens, modifier: Modifier, onCommit: (Float) -> Unit) {
+    val fmt = { v: Float -> if (decimals == 0) v.roundToInt().toString() else "%.${decimals}f".format(java.util.Locale.US, v) }
+    var text by remember { mutableStateOf(fmt(value)) }
+    var focused by remember { mutableStateOf(false) }
+    Box(modifier.clip(RoundedCornerShape(7.dp)).background(tokens.hairline).padding(horizontal = 6.dp, vertical = 6.dp)) {
+        BasicTextField(
+            value = if (focused) text else fmt(value),
+            onValueChange = { t ->
+                text = t
+                t.replace(',', '.').toFloatOrNull()?.let { onCommit(it.coerceIn(min, max)) }
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            textStyle = TextStyle(color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.End),
+            cursorBrush = SolidColor(tokens.accent),
+            modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused && !focused) text = fmt(value); focused = it.isFocused }
+        )
     }
 }
