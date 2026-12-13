@@ -71,8 +71,13 @@ fun SoundLabScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(vertical = 12.dp)
     ) {
-        // 1. Live 6-Node Signal Flow Architecture Strip
-        
+        // 1. Live 6-Node Signal Flow Architecture Strip (top of the page, as on the web)
+        item {
+            SignalFlowStripCard(
+                dsp = dsp, routeInfo = routeInfo, telemetry = telemetry, isPlaying = isPlaying,
+                captureActive = captureActive, tokens = tokens, alpha = alpha
+            )
+        }
 
         // 2. Pro Telemetry & Hold-to-Listen A/B Bar
         
@@ -114,6 +119,9 @@ fun SoundLabScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when (mode) {
                         LabMode.QUICK -> {
+                            // Same order as the web build: Neural Insight, True PEQ graph, VU + A/B, Presets, 4 knobs
+                            NeuralInsightCard(dsp, spectrum64, isPlaying, tokens, alpha, onUpdateDsp)
+
                             AnalyzerContainerCard(
                                 dsp = dsp,
                                 analyzerMode = analyzerMode,
@@ -139,26 +147,18 @@ fun SoundLabScreen(
 
                             DualNeedleVuMeter(telemetry.lDb, telemetry.rDb, telemetry.corr, tokens)
 
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(Modifier.weight(1f)) { AuraRotaryKnob("Bass", dsp.bassDb, -12f, 12f, 0f, " dB", "${dsp.bassFreq.toInt()} Hz", tokens) { onUpdateDsp(dsp.copy(bassDb = it)) } }
-                                Box(Modifier.weight(1f)) { AuraRotaryKnob("Clarity", dsp.clarityDb, 0f, 9f, 0f, " dB", "2.8 kHz", tokens) { onUpdateDsp(dsp.copy(clarityDb = it)) } }
-                                Box(Modifier.weight(1f)) { AuraRotaryKnob("Width", dsp.widthPct, 0f, 200f, 100f, "%", "M/S", tokens) { onUpdateDsp(dsp.copy(widthPct = it)) } }
-                                Box(Modifier.weight(1f)) { AuraRotaryKnob("Room", dsp.roomMixPct, 0f, 100f, 0f, "%", "8-FDN", tokens) { onUpdateDsp(dsp.copy(roomMixPct = it)) } }
-                            }
+                            MasterMeteringAndAbCard(
+                                dsp = dsp,
+                                telemetry = telemetry,
+                                abLoudnessMatch = abLoudnessMatch,
+                                abHolding = abHolding,
+                                tokens = tokens,
+                                alpha = alpha,
+                                onToggleAutoLoud = { onUpdateDsp(dsp.copy(loudAutoOn = it)) },
+                                onToggleAbLoudness = onToggleAbLoudness,
+                                onAbHoldChange = onAbHoldChange
+                            )
 
-                            Collapsible("A/B Compare · เทียบต้นฉบับ", tokens, alpha) {
-MasterMeteringAndAbCard(
-                dsp = dsp,
-                telemetry = telemetry,
-                abLoudnessMatch = abLoudnessMatch,
-                abHolding = abHolding,
-                tokens = tokens,
-                alpha = alpha,
-                onToggleAutoLoud = { onUpdateDsp(dsp.copy(loudAutoOn = it)) },
-                onToggleAbLoudness = onToggleAbLoudness,
-                onAbHoldChange = onAbHoldChange
-            )
-}
                             PresetBrowserCard(
                                 activePreset = activePreset,
                                 userPresets = userPresets,
@@ -173,18 +173,18 @@ MasterMeteringAndAbCard(
                                 onDeleteUserPreset = onDeleteUserPreset,
                                 onOpenAutoEq = onOpenAutoEq
                             )
-                            QuickKnobs(dsp, tokens, alpha, onUpdateDsp)
-                            Collapsible("Signal Flow · สายประมวลผล", tokens, alpha) {
-SignalFlowStripCard(
-                dsp = dsp,
-                routeInfo = routeInfo,
-                telemetry = telemetry,
-                isPlaying = isPlaying,
-                captureActive = captureActive,
-                tokens = tokens,
-                alpha = alpha
-            )
-}
+
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.weight(1f)) { AuraRotaryKnob("Bass", dsp.bassDb, -12f, 12f, 0f, " dB", "${dsp.bassFreq.toInt()} Hz", tokens) { onUpdateDsp(dsp.copy(bassDb = it)) } }
+                                Box(Modifier.weight(1f)) { AuraRotaryKnob("Vocal Clarity", dsp.clarityDb, 0f, 9f, 0f, " dB", "2.8 kHz", tokens) { onUpdateDsp(dsp.copy(clarityDb = it)) } }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.weight(1f)) { AuraRotaryKnob("Stereo Width", dsp.widthPct, 0f, 200f, 100f, "%", "M/S", tokens) { onUpdateDsp(dsp.copy(widthPct = it)) } }
+                                Box(Modifier.weight(1f)) { AuraRotaryKnob("Room Mix", dsp.roomMixPct, 0f, 100f, 0f, "%", "Hall IR", tokens) { onUpdateDsp(dsp.copy(roomMixPct = it)) } }
+                            }
+                            Collapsible("ปุ่มหมุนเพิ่มเติม · More knobs", tokens, alpha) {
+                                QuickKnobs(dsp, tokens, alpha, onUpdateDsp)
+                            }
                         }
 
                         LabMode.TONE -> {
@@ -1187,5 +1187,77 @@ private fun ConcertHallPanel(dsp: DspConfig, tokens: AuraThemeTokens, onUpdateDs
         Text("RT60 ${"%.1f".format(rt)} s", color = tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         Text("PRE-DELAY ${pre.roundToInt()} ms", color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
         Text("WET ${dsp.roomMixPct.roundToInt()}%", color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+    }
+}
+
+
+// ---- Neural Insight: plain-language advice computed from the live 64-band analyzer (web: evaluateNeuralInsight) ----
+private enum class InsightKind { IDLE, OK, SIB, MUD, VOCAL }
+
+@Composable
+private fun NeuralInsightCard(
+    dsp: DspConfig, spectrum64: FloatArray, isPlaying: Boolean,
+    tokens: AuraThemeTokens, alpha: Float, onUpdateDsp: (DspConfig) -> Unit
+) {
+    val spec by rememberUpdatedState(spectrum64)
+    var kind by remember { mutableStateOf(InsightKind.IDLE) }
+    var sibD by remember { mutableFloatStateOf(0f) }
+    var mudD by remember { mutableFloatStateOf(0f) }
+    var vocD by remember { mutableFloatStateOf(0f) }
+    val bandFc = remember { DoubleArray(64) { 25.0 * Math.pow(18000.0 / 25.0, it / 63.0) } }
+    fun mean(lo: Double, hi: Double): Float {
+        var sum = 0f; var n = 0
+        for (i in 0 until 64) if (bandFc[i] in lo..hi && i < spec.size) { sum += spec[i]; n++ }
+        return if (n == 0) 0f else sum / n
+    }
+    LaunchedEffect(isPlaying) {
+        var sib = false; var mud = false; var voc = false
+        while (true) {
+            kotlinx.coroutines.delay(450)
+            if (!isPlaying || spec.size < 64) { kind = InsightKind.IDLE; sib = false; mud = false; voc = false; continue }
+            val all = spec.take(64).average().toFloat()
+            if (all < 0.05f) { kind = InsightKind.IDLE; continue }
+            sibD += 0.35f * ((mean(5000.0, 9000.0) - all) - sibD)
+            mudD += 0.35f * ((mean(150.0, 500.0) - all) - mudD)
+            vocD += 0.35f * ((mean(1000.0, 4000.0) - all) - vocD)
+            // hysteresis so the card does not flicker between states
+            sib = if (sib) sibD > 0.07f else sibD > 0.11f
+            mud = if (mud) mudD > 0.07f else mudD > 0.11f
+            voc = if (voc) vocD < -0.04f else vocD < -0.08f
+            kind = when {
+                sib && dsp.deEsserDepthDb < 4.5f -> InsightKind.SIB
+                mud && dsp.mudCutDb < 2.5f -> InsightKind.MUD
+                voc && dsp.clarityDb < 3f -> InsightKind.VOCAL
+                else -> InsightKind.OK
+            }
+        }
+    }
+    val (badge, text, action) = when (kind) {
+        InsightKind.IDLE -> Triple("STANDBY", "รอรับสัญญาณเสียง — กดเล่นเพลงหรือเปิดวิทยุเพื่อให้ Neural Observer วิเคราะห์", null)
+        InsightKind.OK -> Triple("BALANCED", "สมดุลสเปกตรัมอยู่ในเกณฑ์ดี — ไม่พบเสียงเสียดหู", null)
+        InsightKind.SIB -> Triple("SUGGESTION", "ตรวจพบเสียงซิบิลแลนซ์สูง (ย่าน 5–9 kHz เด่นกว่าภาพรวม ${"%+.0f".format(sibD * 78f)} dB) — แนะนำเปิด De-esser 5.0 dB", "เปิด De-esser 5.0 dB")
+        InsightKind.MUD -> Triple("SUGGESTION", "ตรวจพบย่าน Low-Mid หนาแน่น (150–500 Hz เด่นกว่าภาพรวม ${"%+.0f".format(mudD * 78f)} dB) — แนะนำเพิ่ม Mud Cut 3.0 dB", "เพิ่ม Mud Cut 3.0 dB")
+        InsightKind.VOCAL -> Triple("INFO", "เสียงร้องอยู่กลางมิกซ์ (ย่าน 1–4 kHz ต่ำกว่าภาพรวม ${"%.0f".format(-vocD * 78f)} dB) — แนะนำเพิ่ม Vocal Clarity +3.5 dB", "เพิ่ม Vocal Clarity +3.5 dB")
+    }
+    val warnC = Color(0xFFF59E0B)
+    AuraGlassCard(tokens = tokens, alpha = alpha, activeGlow = false, paddingValues = PaddingValues(14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Neural Insight · คำแนะนำเสียง", Modifier.weight(1f), color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            val hot = kind == InsightKind.SIB || kind == InsightKind.MUD
+            Text(badge, color = if (hot) warnC else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (hot) warnC.copy(alpha = 0.18f) else tokens.elevated).padding(horizontal = 8.dp, vertical = 3.dp))
+        }
+        Text(text, color = tokens.textSecondary, fontSize = 12.sp)
+        if (action != null) {
+            SmallActionPill(action, tokens.accent, tokens.accentFg, Modifier.fillMaxWidth()) {
+                onUpdateDsp(
+                    when (kind) {
+                        InsightKind.SIB -> dsp.copy(deEsserOn = true, deEsserDepthDb = 5f)
+                        InsightKind.MUD -> dsp.copy(mudCutDb = 3f)
+                        else -> dsp.copy(clarityDb = 3.5f)
+                    }
+                )
+            }
+        }
     }
 }
