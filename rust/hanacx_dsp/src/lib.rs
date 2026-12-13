@@ -394,6 +394,7 @@ pub struct HanacxEngine {
     lufs_m: f32, lufs_s: f32, lufs_i: f32, lufs_src_s: f32, auto_norm_db: f64,
     dc_x1: [f64; 2], dc_y1: [f64; 2],
     spec_bp: [Biquad64; SPEC_BANDS], spec_env: [f64; SPEC_BANDS],
+    spec_fc: [f64; SPEC_BANDS], spec_ca: [f64; SPEC_BANDS], spec_cr: [f64; SPEC_BANDS],
     fault_bypass: bool,
 }
 
@@ -449,6 +450,7 @@ impl HanacxEngine {
             lufs_m: -120.0, lufs_s: -120.0, lufs_i: -120.0, lufs_src_s: -120.0, auto_norm_db: 0.0,
             dc_x1: [0.0; 2], dc_y1: [0.0; 2],
             spec_bp: [Biquad64::default(); SPEC_BANDS], spec_env: [0.0; SPEC_BANDS],
+            spec_fc: [0.0; SPEC_BANDS], spec_ca: [0.0; SPEC_BANDS], spec_cr: [0.0; SPEC_BANDS],
             fault_bypass: false,
         };
 
@@ -469,6 +471,13 @@ impl HanacxEngine {
             let t = idx as f64 / (SPEC_BANDS - 1) as f64;
             let fc = 25.0 * (18000.0 / 25.0_f64).powf(t);
             eng.spec_bp[idx].set(6, fc, 0.0, 4.2, fs);
+            // Envelope ballistics scale with the band: slow enough to smooth the rectified ripple of low bands
+            // (2*fc), fast enough to stay lively at the top. attack ~ max(3 ms, 1/fc), release ~ max(90 ms, 4/fc).
+            eng.spec_fc[idx] = fc;
+            let t_att = (1.0 / fc).max(0.003);
+            let t_rel = (4.0 / fc).max(0.090);
+            eng.spec_ca[idx] = 1.0 - (-1.0 / (t_att * fs)).exp();
+            eng.spec_cr[idx] = 1.0 - (-1.0 / (t_rel * fs)).exp();
         }
         eng.set_k_weighting();
         let def = HanacxDspParams::default();
@@ -929,7 +938,7 @@ impl HanacxEngine {
             sp_m += (mono_out - self.vb_lp[1] - self.air_hp[0]).abs();
             for s in 0..SPEC_BANDS {
                 let bp = self.spec_bp[s].process_mono(mono_out).abs();
-                let c = if bp > self.spec_env[s] { 0.018 } else { 0.0012 };
+                let c = if bp > self.spec_env[s] { self.spec_ca[s] } else { self.spec_cr[s] };
                 self.spec_env[s] += (bp - self.spec_env[s]) * c;
             }
         }
@@ -969,8 +978,12 @@ impl HanacxEngine {
             out_tel[16 + i] = g as f32;
         }
         for s in 0..SPEC_BANDS {
-            let db = 20.0 * (self.spec_env[s] * 4.2 + 1e-6).log10();
-            out_tel[48 + s] = ((db + 54.0) / 54.0).clamp(0.0, 1.0) as f32;
+            // Mean of |x| for a sine of amplitude A is 2A/pi, so the band's sine-equivalent level is env*pi/2 (dBFS).
+            // +4.5 dB/oct tilt about 1 kHz (the usual RTA "pink" weighting) so typical music fills the graph evenly
+            // instead of piling up in the bass. Display window -84..-6 dB.
+            let lvl = 20.0 * (self.spec_env[s] * std::f64::consts::FRAC_PI_2 + 1e-9).log10();
+            let tilt = 4.5 * (self.spec_fc[s] / 1000.0).log2();
+            out_tel[48 + s] = (((lvl + tilt) + 84.0) / 78.0).clamp(0.0, 1.0) as f32;
         }
         out_tel[112] = tp_db;
         out_tel[113] = (tp_db - post_rms_db).clamp(0.0, 30.0);
@@ -1185,5 +1198,28 @@ mod tests {
         }
         assert!(tel.iter().all(|v| v.is_finite()));
         assert!(buf.iter().all(|v| v.is_finite() && v.abs() < 1.0));
+    }
+
+    #[test]
+    fn rta_is_calibrated_and_peaks_at_the_tone() {
+        // 1 kHz sine at -20 dBFS: the 1 kHz band must read about -20 dB (tilt is 0 dB at 1 kHz) and be the maximum.
+        let mut e = HanacxEngine::new(48000);
+        let mut buf = vec![0.0f32; 2 * 480];
+        let mut tel = [0.0f32; TELEMETRY_LEN];
+        let amp = 10f64.powf(-20.0 / 20.0);
+        for blk in 0..300 {
+            for i in 0..480 {
+                let t = (blk * 480 + i) as f64 / FS;
+                let v = (amp * (2.0 * PI * 1000.0 * t).sin()) as f32;
+                buf[2 * i] = v; buf[2 * i + 1] = v;
+            }
+            e.process_block(&mut buf, 480, &mut tel);
+        }
+        let (mut best, mut bi) = (0.0f32, 0usize);
+        for s in 0..SPEC_BANDS { if tel[48 + s] > best { best = tel[48 + s]; bi = s; } }
+        let fc = 25.0 * (18000.0f64 / 25.0).powf(bi as f64 / (SPEC_BANDS - 1) as f64);
+        assert!((fc / 1000.0).log2().abs() < 0.2, "peak band {fc} Hz");
+        let db = best as f64 * 78.0 - 84.0;
+        assert!((db + 20.0).abs() < 2.5, "reads {db} dB");
     }
 }

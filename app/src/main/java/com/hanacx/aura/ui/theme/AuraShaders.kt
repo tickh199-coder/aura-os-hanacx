@@ -20,6 +20,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -279,8 +280,8 @@ fun InteractivePeqCanvas(
                 area.cubicTo(c1x, c1y, c2x, c2y, sx[i + 1], sy[i + 1]); top.cubicTo(c1x, c1y, c2x, c2y, sx[i + 1], sy[i + 1])
             }
             area.lineTo(size.width, size.height); area.close()
-            drawPath(area, Brush.verticalGradient(listOf(tokens.accent.copy(alpha = 0.34f), tokens.accent.copy(alpha = 0.04f))))
-            drawPath(top, tokens.accent.copy(alpha = 0.55f), style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round))
+            drawPath(area, Brush.verticalGradient(listOf(tokens.accent.copy(alpha = 0.20f), tokens.accent.copy(alpha = 0.015f))))
+            drawPath(top, tokens.accent.copy(alpha = 0.50f), style = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round))
             val peakTrace = Path()
             for (i in 0 until count) {
                 val py = size.height - peakHold[i] * size.height * 0.80f
@@ -322,8 +323,10 @@ fun InteractivePeqCanvas(
             bp.lineTo(size.width, midY); bp.close()
             drawPath(bp, tokens.accent.copy(alpha = 0.14f))
         }
-        drawPath(fillPath, Brush.verticalGradient(listOf(tokens.accent.copy(alpha = 0.25f), Color.Transparent)))
-        drawPath(path, tokens.accent.copy(alpha = 0.28f), style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round))
+        // EQ fill: boosts glow upward from the 0 dB line, cuts shade downward (clipped so the two never merge into a white slab)
+        clipRect(0f, 0f, size.width, midY) { drawPath(fillPath, Brush.verticalGradient(listOf(tokens.accent.copy(alpha = 0.22f), Color.Transparent), startY = 0f, endY = midY)) }
+        clipRect(0f, midY, size.width, size.height) { drawPath(fillPath, Brush.verticalGradient(listOf(Color.Transparent, Color(0xFF38BDF8).copy(alpha = 0.16f)), startY = midY, endY = size.height)) }
+        drawPath(path, tokens.accent.copy(alpha = 0.22f), style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round))
         drawPath(path, tokens.accent, style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round))
 
         bands.forEachIndexed { i, b ->

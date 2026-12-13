@@ -1,6 +1,16 @@
 package com.hanacx.aura.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
@@ -37,7 +47,10 @@ fun Collapsible(title: String, tokens: AuraThemeTokens, alpha: Float, content: @
     }
 }
 
-/** Rotary knob: drag up/down, 270 degree sweep. */
+/**
+ * Rotary knob: drag up/down (fine mode when dragging slowly), double-tap to reset, 270 degree sweep.
+ * Bipolar ranges (min < 0 < max) draw the value arc outward from the centre detent; a haptic tick fires every 5 %.
+ */
 @Composable
 private fun Knob(
     title: String, value: Float, range: ClosedFloatingPointRange<Float>, text: String, sub: String,
@@ -45,30 +58,80 @@ private fun Knob(
 ) {
     val current by rememberUpdatedState(value)
     val change by rememberUpdatedState(onChange)
-    val shape = RoundedCornerShape(16.dp)
+    val haptic = LocalHapticFeedback.current
+    val shape = RoundedCornerShape(18.dp)
     val span = range.endInclusive - range.start
-    Column(modifier.clip(shape).background(tokens.surface.copy(alpha = alpha)).border(1.dp, tokens.hairline, shape).padding(10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
+    val bipolar = range.start < 0f && range.endInclusive > 0f
+    val home = if (bipolar) 0f else range.start
+    val frac by animateFloatAsState(((value - range.start) / span).coerceIn(0f, 1f), spring(stiffness = Spring.StiffnessMedium), label = "knob")
+    var dragging by remember { mutableStateOf(false) }
+    val light = lerp(tokens.accent, Color.White, 0.35f)
+    Column(
+        modifier.clip(shape)
+            .background(Brush.verticalGradient(listOf(tokens.surface.copy(alpha = alpha), tokens.elevated.copy(alpha = alpha))))
+            .border(1.dp, if (dragging) tokens.accent.copy(alpha = 0.7f) else tokens.hairline, shape).padding(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Text(title, color = tokens.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Canvas(Modifier.padding(vertical = 8.dp).size(64.dp).pointerInput(range) {
-            var v = 0f
-            detectVerticalDragGestures(onDragStart = { v = current }) { event, dy ->
-                event.consume()
-                v = (v - dy / 220.dp.toPx() * span).coerceIn(range.start, range.endInclusive)
-                change(v)
+        Canvas(
+            Modifier.padding(vertical = 8.dp).size(76.dp)
+                .pointerInput(range) { detectTapGestures(onDoubleTap = { change(home); haptic.performHapticFeedback(HapticFeedbackType.LongPress) }) }
+                .pointerInput(range) {
+                    var v = 0f
+                    var lastTick = -1
+                    detectVerticalDragGestures(
+                        onDragStart = { v = current; dragging = true; lastTick = ((v - range.start) / span * 20f).toInt() },
+                        onDragEnd = { dragging = false }, onDragCancel = { dragging = false }
+                    ) { event, dy ->
+                        event.consume()
+                        // slow drags are 3x finer than fast ones
+                        val gain = if (kotlin.math.abs(dy) < 2f) 0.35f else 1f
+                        v = (v - dy * gain / 220.dp.toPx() * span).coerceIn(range.start, range.endInclusive)
+                        val tick = ((v - range.start) / span * 20f).toInt()
+                        if (tick != lastTick) { lastTick = tick; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                        change(v)
+                    }
+                }
+        ) {
+            val r = size.minDimension / 2f
+            val track = r * 0.80f
+            val sw = 4.5.dp.toPx()
+            val arcTL = Offset(center.x - track, center.y - track)
+            val arcSize = Size(track * 2f, track * 2f)
+            // tick ring
+            for (k in 0..20) {
+                val a = Math.toRadians(135.0 + 270.0 * k / 20.0)
+                val d = Offset(cos(a).toFloat(), sin(a).toFloat())
+                val major = k % 5 == 0
+                drawLine(if (major) tokens.textMuted else tokens.hairline, center + d * (r * 0.93f), center + d * (r * if (major) 0.84f else 0.88f), if (major) 1.6.dp.toPx() else 1.dp.toPx(), StrokeCap.Round)
             }
-        }) {
-            val frac = ((value - range.start) / span).coerceIn(0f, 1f)
-            val line = Stroke(3.dp.toPx(), cap = StrokeCap.Round)
-            drawArc(tokens.hairline, 135f, 270f, false, style = line)
-            drawArc(tokens.accent, 135f, 270f * frac, false, style = line)
-            drawCircle(tokens.elevated, size.minDimension * 0.34f)
-            drawCircle(tokens.strong, size.minDimension * 0.34f, style = Stroke(1.dp.toPx()))
+            // glow while dragging
+            if (dragging) drawCircle(Brush.radialGradient(listOf(tokens.accent.copy(alpha = 0.28f), Color.Transparent), center, r), r)
+            // track + value arc
+            drawArc(tokens.hairline, 135f, 270f, false, arcTL, arcSize, style = Stroke(sw, cap = StrokeCap.Round))
+            val homeFrac = ((home - range.start) / span).coerceIn(0f, 1f)
+            val a0 = minOf(homeFrac, frac); val a1 = maxOf(homeFrac, frac)
+            if (a1 - a0 > 0.002f) {
+                drawArc(
+                    Brush.sweepGradient(listOf(tokens.accent, light, tokens.accent), center), 135f + 270f * a0, 270f * (a1 - a0), false, arcTL, arcSize,
+                    style = Stroke(sw, cap = StrokeCap.Round)
+                )
+            }
+            if (bipolar) {
+                val a = Math.toRadians(135.0 + 270.0 * homeFrac)
+                val d = Offset(cos(a).toFloat(), sin(a).toFloat())
+                drawLine(tokens.textSecondary, center + d * (track + sw), center + d * (track - sw), 1.5.dp.toPx(), StrokeCap.Round)
+            }
+            // cap
+            val cap = r * 0.56f
+            drawCircle(Color.Black.copy(alpha = 0.35f), cap + 2.dp.toPx(), center + Offset(0f, 2.dp.toPx()))
+            drawCircle(Brush.radialGradient(listOf(lerp(tokens.elevated, Color.White, 0.10f), tokens.elevated, tokens.canvasBg), center - Offset(cap * 0.3f, cap * 0.35f), cap * 1.6f), cap, center)
+            drawCircle(tokens.strong, cap, center, style = Stroke(1.dp.toPx()))
             val a = Math.toRadians(135.0 + 270.0 * frac)
             val dir = Offset(cos(a).toFloat(), sin(a).toFloat())
-            drawLine(tokens.textPrimary, center + dir * (size.minDimension * 0.17f), center + dir * (size.minDimension * 0.31f), 3.dp.toPx(), StrokeCap.Round)
+            drawLine(tokens.accent, center + dir * (cap * 0.42f), center + dir * (cap * 0.88f), 3.2.dp.toPx(), StrokeCap.Round)
         }
-        Text(text, color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(text, color = tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         Text(sub, color = tokens.textMuted, fontSize = 10.sp, maxLines = 1)
     }
 }
@@ -81,7 +144,13 @@ fun QuickKnobs(dsp: DspConfig, tokens: AuraThemeTokens, alpha: Float, onUpdate: 
             { m -> Knob("Bass", dsp.bassDb, -12f..12f, "%+.1f dB".format(dsp.bassDb), "${dsp.bassFreq.toInt()} Hz", tokens, alpha, m) { onUpdate(dsp.copy(bassDb = it)) } },
             { m -> Knob("Vocal Clarity", dsp.clarityDb, -6f..12f, "%+.1f dB".format(dsp.clarityDb), "3.2 kHz", tokens, alpha, m) { onUpdate(dsp.copy(clarityDb = it)) } },
             { m -> Knob("Stereo Width", dsp.widthPct, 0f..200f, "${dsp.widthPct.toInt()} %", "M/S", tokens, alpha, m) { onUpdate(dsp.copy(widthPct = it)) } },
-            { m -> Knob("Room Mix", dsp.roomMixPct, 0f..100f, "${dsp.roomMixPct.toInt()} %", "Room", tokens, alpha, m) { onUpdate(dsp.copy(roomMixPct = it)) } }
+            { m -> Knob("Room Mix", dsp.roomMixPct, 0f..100f, "${dsp.roomMixPct.toInt()} %", "Room", tokens, alpha, m) { onUpdate(dsp.copy(roomMixPct = it)) } },
+            { m -> Knob("Mid", dsp.midDb, -12f..12f, "%+.1f dB".format(dsp.midDb), "Body", tokens, alpha, m) { onUpdate(dsp.copy(midDb = it)) } },
+            { m -> Knob("Treble", dsp.trebleDb, -12f..12f, "%+.1f dB".format(dsp.trebleDb), "Shelf", tokens, alpha, m) { onUpdate(dsp.copy(trebleDb = it)) } },
+            { m -> Knob("Mud Cut", dsp.mudCutDb, 0f..12f, "-%.1f dB".format(dsp.mudCutDb), "Low-mid", tokens, alpha, m) { onUpdate(dsp.copy(mudCutDb = it)) } },
+            { m -> Knob("Warmth", dsp.exciterWarmthPct, 0f..100f, "${dsp.exciterWarmthPct.toInt()} %", "Tube", tokens, alpha, m) { onUpdate(dsp.copy(exciterWarmthPct = it)) } },
+            { m -> Knob("Air", dsp.airPct, 0f..100f, "${dsp.airPct.toInt()} %", "Sparkle", tokens, alpha, m) { onUpdate(dsp.copy(airPct = it)) } },
+            { m -> Knob("Ceiling", dsp.limiterCeilDb, -6f..0f, "%.1f dB".format(dsp.limiterCeilDb), "Limiter", tokens, alpha, m) { onUpdate(dsp.copy(limiterCeilDb = it)) } }
         )
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             knobs.chunked(columns).forEach { row ->
