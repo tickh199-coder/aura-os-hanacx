@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <vector>
 #include <type_traits>
 
 namespace {
@@ -75,6 +76,19 @@ class AuraNativeAudio final : public oboe::AudioStreamDataCallback, public oboe:
 
     SeqLockSlot<HanacxDspParams> params_;
     uint64_t applied_params_{0};                  // audio thread only
+
+    // ---- impulse response (convolver) hand-off: JNI thread builds, audio thread only swaps a pointer ----
+    static inline void* const kRemoveIr = reinterpret_cast<void*>(1);
+    std::mutex ir_mutex_;                         // non-real-time only
+    std::vector<float> ir_l_, ir_r_;              // raw IR kept so it can be rebuilt for a new stream / sample rate
+    uint32_t ir_sr_{0}, ir_max_ms_{2000};
+    bool ir_normalize_{false}, ir_trim_lead_{true};
+    std::atomic<void*> pending_ir_{nullptr};
+    std::array<std::atomic<void*>, 4> ir_garbage_{};
+    std::atomic<uint32_t> ir_on_{0};
+    std::atomic<float> ir_mix_{100.0f}, ir_trim_db_{0.0f};
+    uint32_t ir_on_applied_{2};                   // audio thread only (2 = never sent)
+    float ir_mix_applied_{-1.0f}, ir_trim_applied_{-99.0f};
 
     std::atomic<bool> capture_mode_{false};
     std::atomic<bool> paused_{false};
@@ -135,6 +149,16 @@ public:
         audio_api_.store(stream_->getAudioApi() == oboe::AudioApi::AAudio ? 1 : 0, std::memory_order_release);
 
         rust_dsp_ = hanacx_create(hw);
+        ir_on_applied_ = 2;                       // re-send IR switches to the new instance
+        if (void* stale = pending_ir_.exchange(nullptr, std::memory_order_acq_rel); stale && stale != kRemoveIr) hanacx_ir_dispose(stale);
+        {
+            std::lock_guard<std::mutex> g(ir_mutex_);
+            if (!ir_l_.empty()) {
+                void* c = hanacx_ir_build(ir_l_.data(), ir_r_.data(), static_cast<uint32_t>(ir_l_.size()), ir_sr_, hw,
+                                          ir_max_ms_, ir_normalize_ ? 1u : 0u, ir_trim_lead_ ? 1u : 0u);
+                if (c) hanacx_ir_dispose(hanacx_ir_install(rust_dsp_, c));   // audio not running yet: safe to swap here
+            }
+        }
         applied_params_ = 0;                      // a new DSP instance must receive the current parameters again
         pause_gain_ = paused_.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
         fade_cur_frame_ = 0;
@@ -178,6 +202,33 @@ public:
     void updateParams(const HanacxDspParams& p) noexcept { params_.write(p); }
 
     void rearm() noexcept { if (rust_dsp_) hanacx_rearm(rust_dsp_); }
+
+    // ---- impulse response API (called from the UI / worker thread) ----
+    void drainIrGarbage() {
+        for (auto& g : ir_garbage_) { if (void* p = g.exchange(nullptr, std::memory_order_acq_rel)) hanacx_ir_dispose(p); }
+    }
+    bool setImpulseResponse(const float* l, const float* r, uint32_t len, uint32_t irSr, uint32_t maxMs, bool normalize, bool trimLead) {
+        std::lock_guard<std::mutex> g(ir_mutex_);
+        drainIrGarbage();
+        ir_l_.assign(l, l + len); ir_r_.assign(r, r + len);
+        ir_sr_ = irSr; ir_max_ms_ = maxMs; ir_normalize_ = normalize; ir_trim_lead_ = trimLead;
+        const uint32_t hw = hw_sr_.load(std::memory_order_acquire);
+        void* c = hanacx_ir_build(ir_l_.data(), ir_r_.data(), len, irSr, hw, maxMs, normalize ? 1u : 0u, trimLead ? 1u : 0u);
+        if (!c) return false;
+        if (void* old = pending_ir_.exchange(c, std::memory_order_acq_rel); old && old != kRemoveIr) hanacx_ir_dispose(old);
+        return true;
+    }
+    void clearImpulseResponse() {
+        std::lock_guard<std::mutex> g(ir_mutex_);
+        drainIrGarbage();
+        ir_l_.clear(); ir_r_.clear();
+        if (void* old = pending_ir_.exchange(kRemoveIr, std::memory_order_acq_rel); old && old != kRemoveIr) hanacx_ir_dispose(old);
+    }
+    void setIrParams(bool on, float mixPct, float trimDb) noexcept {
+        ir_mix_.store(mixPct, std::memory_order_relaxed);
+        ir_trim_db_.store(trimDb, std::memory_order_relaxed);
+        ir_on_.store(on ? 1u : 0u, std::memory_order_release);
+    }
 
     std::array<float, HX_TEL_LEN> readTelemetry() const noexcept {
         std::array<float, HX_TEL_LEN> t{};
@@ -315,6 +366,26 @@ private:
             }   // else: the UI thread is mid-write; the next callback (a few ms later) picks it up
         }
 
+        if (void* np = pending_ir_.load(std::memory_order_acquire); np != nullptr) {
+            np = pending_ir_.exchange(nullptr, std::memory_order_acq_rel);
+            if (np) {
+                void* old = hanacx_ir_install(rust_dsp_, np == kRemoveIr ? nullptr : np);
+                if (old) {   // never free on the audio thread: park it for the next JNI call
+                    bool parked = false;
+                    for (auto& g : ir_garbage_) { void* e = nullptr; if (g.compare_exchange_strong(e, old, std::memory_order_acq_rel)) { parked = true; break; } }
+                    (void)parked;   // all slots busy is practically impossible (drained on every IR call); worst case one leak
+                }
+            }
+        }
+        {
+            const uint32_t on = ir_on_.load(std::memory_order_acquire);
+            const float mix = ir_mix_.load(std::memory_order_relaxed), trim = ir_trim_db_.load(std::memory_order_relaxed);
+            if (on != ir_on_applied_ || mix != ir_mix_applied_ || trim != ir_trim_applied_) {
+                hanacx_set_ir_params(rust_dsp_, on, mix, trim);
+                ir_on_applied_ = on; ir_mix_applied_ = mix; ir_trim_applied_ = trim;
+            }
+        }
+
         const auto t0 = std::chrono::steady_clock::now();
         std::array<float, HX_TEL_LEN> tel;
         hanacx_process(rust_dsp_, out, static_cast<uint32_t>(frames), tel.data());
@@ -404,6 +475,28 @@ JNIEXPORT jboolean JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_readEngi
     auto info = g_audio.readEngineInfo();
     env->SetFloatArrayRegion(out, 0, static_cast<jsize>(kInfoLen), info.data());
     return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_setImpulseResponse(
+    JNIEnv* env, jobject, jfloatArray left, jfloatArray right, jint irSr, jint maxMs, jboolean normalize, jboolean trimLead) {
+    if (!left || !right) return JNI_FALSE;
+    const jsize n = std::min(env->GetArrayLength(left), env->GetArrayLength(right));
+    if (n <= 0 || irSr < 8000) return JNI_FALSE;
+    std::vector<float> l(static_cast<size_t>(n)), r(static_cast<size_t>(n));
+    env->GetFloatArrayRegion(left, 0, n, l.data());
+    env->GetFloatArrayRegion(right, 0, n, r.data());
+    return g_audio.setImpulseResponse(l.data(), r.data(), static_cast<uint32_t>(n), static_cast<uint32_t>(irSr),
+                                      static_cast<uint32_t>(std::max<jint>(100, maxMs)), normalize == JNI_TRUE, trimLead == JNI_TRUE)
+               ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_clearImpulseResponse(JNIEnv*, jobject) {
+    g_audio.clearImpulseResponse();
+}
+
+JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_setIrParams(JNIEnv*, jobject, jboolean on, jfloat mixPct, jfloat trimDb) {
+    if (!std::isfinite(mixPct) || !std::isfinite(trimDb)) return;
+    g_audio.setIrParams(on == JNI_TRUE, mixPct, trimDb);
 }
 
 JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_updateDspVector(JNIEnv* env, jobject, jfloatArray vec) {

@@ -1,3 +1,4 @@
+mod convolver;
 use std::f64::consts::{LN_2, PI, SQRT_2};
 
 pub const MAX_PEQ_BANDS: usize = 32;
@@ -396,6 +397,7 @@ pub struct HanacxEngine {
     spec_bp: [Biquad64; SPEC_BANDS], spec_env: [f64; SPEC_BANDS],
     spec_fc: [f64; SPEC_BANDS], spec_ca: [f64; SPEC_BANDS], spec_cr: [f64; SPEC_BANDS],
     fault_bypass: bool,
+    ir: Option<Box<convolver::Convolver>>, ir_on: bool, ir_mix: f32, ir_wet_gain: f32,
 }
 
 impl HanacxEngine {
@@ -451,7 +453,7 @@ impl HanacxEngine {
             dc_x1: [0.0; 2], dc_y1: [0.0; 2],
             spec_bp: [Biquad64::default(); SPEC_BANDS], spec_env: [0.0; SPEC_BANDS],
             spec_fc: [0.0; SPEC_BANDS], spec_ca: [0.0; SPEC_BANDS], spec_cr: [0.0; SPEC_BANDS],
-            fault_bypass: false,
+            fault_bypass: false, ir: None, ir_on: false, ir_mix: 1.0, ir_wet_gain: 1.0,
         };
 
         let q_bw = SQRT_2 * 0.5;
@@ -595,6 +597,18 @@ impl HanacxEngine {
         let p = self.params;
         let fs = self.fs;
         let bypassed = p.bypass != 0 || self.fault_bypass;
+
+        // Impulse-response convolver (room / headphone / speaker correction) runs first, ahead of the nonlinear
+        // stages, so the limiter still protects the final output. Inactive = bit-transparent, no latency.
+        if let Some(c) = self.ir.as_mut() {
+            let target = if self.ir_on && !bypassed { 1.0 } else { 0.0 };
+            if target > 0.0 || c.gain > 1e-4 {
+                if target > 0.0 && c.gain == 0.0 { c.reset(); }
+                c.process(buf, frames, target, self.ir_mix, self.ir_wet_gain, 1.0 / 1024.0);
+            } else {
+                c.gain = 0.0;
+            }
+        }
 
         let any_solo = p.stems.iter().any(|s| s.solo != 0);
         let stem_active = any_solo || p.stems.iter().any(|s| s.mute != 0 || s.gain_db.abs() > 0.05);
@@ -1076,6 +1090,43 @@ pub unsafe extern "C" fn hanacx_process(ptr: *mut HanacxEngine, interleaved: *mu
     let slice = std::slice::from_raw_parts_mut(interleaved, (frames as usize) * 2);
     let tel = &mut *(out_tel as *mut [f32; TELEMETRY_LEN]);
     (*ptr).process_block(slice, frames as usize, tel);
+}
+
+/// Build a convolver from a raw stereo IR on a NON-real-time thread (does the FFTs and allocates).
+/// Returns an opaque handle for `hanacx_ir_install`, or null for an unusable IR.
+#[no_mangle]
+pub unsafe extern "C" fn hanacx_ir_build(left: *const f32, right: *const f32, len: u32, ir_sr: u32, engine_sr: u32,
+                                         max_ms: u32, normalize: u32, trim_lead: u32) -> *mut convolver::Convolver {
+    if left.is_null() || right.is_null() || len == 0 { return std::ptr::null_mut(); }
+    let l = std::slice::from_raw_parts(left, len as usize);
+    let r = std::slice::from_raw_parts(right, len as usize);
+    match convolver::IrKernel::build(l, r, ir_sr, engine_sr, max_ms, normalize != 0, trim_lead != 0) {
+        Some(k) => Box::into_raw(Box::new(convolver::Convolver::new(k))),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Swap the engine's convolver (pointer swap only, safe on the audio thread). `new` may be null to remove the IR.
+/// Returns the previous convolver; free it later with `hanacx_ir_dispose` from a non-real-time thread.
+#[no_mangle]
+pub unsafe extern "C" fn hanacx_ir_install(ptr: *mut HanacxEngine, new: *mut convolver::Convolver) -> *mut convolver::Convolver {
+    if ptr.is_null() { return new; }
+    let old = std::mem::replace(&mut (*ptr).ir, if new.is_null() { None } else { Some(Box::from_raw(new)) });
+    match old { Some(b) => Box::into_raw(b), None => std::ptr::null_mut() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn hanacx_ir_dispose(c: *mut convolver::Convolver) {
+    if !c.is_null() { drop(Box::from_raw(c)); }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn hanacx_set_ir_params(ptr: *mut HanacxEngine, on: u32, mix_pct: f32, trim_db: f32) {
+    if ptr.is_null() { return; }
+    let e = &mut *ptr;
+    e.ir_on = on != 0;
+    e.ir_mix = (mix_pct / 100.0).clamp(0.0, 1.0);
+    e.ir_wet_gain = 10.0_f32.powf(trim_db.clamp(-24.0, 12.0) / 20.0);
 }
 
 #[no_mangle]

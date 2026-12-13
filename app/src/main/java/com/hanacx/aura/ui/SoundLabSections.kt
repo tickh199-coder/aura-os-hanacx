@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -825,6 +826,7 @@ private fun SpatialFullRackSection(
     alpha: Float,
     onUpdateDsp: (DspConfig) -> Unit
 ) {
+    ImpulseResponseCard(tokens, alpha)
     val concertOn = dsp.roomMixPct >= 20f && dsp.widthPct >= 120f
     ProCard("Soundstage • 8-Ch Hadamard FDN Concert Hall", "มิติเวทีเสียง M/S + Haas Delay + True-Stereo Reverb", tokens, alpha) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1258,6 +1260,62 @@ private fun NeuralInsightCard(
                     }
                 )
             }
+        }
+    }
+}
+
+
+// ---- Impulse Response (convolution): load a .wav IR, partitioned-FFT convolver in the Rust DSP ----
+@Composable
+private fun ImpulseResponseCard(tokens: AuraThemeTokens, alpha: Float) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val S = com.hanacx.aura.audio.ImpulseResponseStore
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val nm = runCatching {
+                ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull() ?: "IR"
+            S.scope.launch { S.load(ctx, uri, nm) }
+        }
+    }
+    ProCard("Impulse Response · Convolution", "โหลดไฟล์ IR (.wav) เพื่อจำลองห้อง / ลำโพง / แก้เสียงหูฟัง ผ่าน FFT Convolver ใน Rust", tokens, alpha) {
+        val name = S.name
+        Text(
+            if (S.busy) "กำลังประมวลผลไฟล์…"
+            else if (name == null) "ยังไม่ได้โหลดไฟล์ IR"
+            else "$name · ${S.lengthMs} ms · ${S.sourceRate / 1000f} kHz · ${if (S.channels >= 2) "Stereo" else "Mono"}",
+            color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, maxLines = 2
+        )
+        S.error?.let { Text(it, color = Color(0xFFE5484D), fontSize = 12.sp) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallActionPill("โหลดไฟล์ IR", tokens.accent, tokens.accentFg, Modifier.weight(1f)) {
+                picker.launch(arrayOf("audio/x-wav", "audio/wav", "audio/wave", "audio/vnd.wave", "application/octet-stream"))
+            }
+            if (S.loaded) SmallActionPill("ล้าง", tokens.elevated, tokens.textPrimary, Modifier.weight(0.5f)) { S.clear(ctx) }
+        }
+        if (S.loaded) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("เปิดใช้ Convolution", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Switch(checked = S.on, onCheckedChange = { S.setOn(ctx, it) })
+            }
+            DspSliderRow("Dry / Wet Mix", S.mixPct, 0f, 100f, " %", tokens) { S.setMix(ctx, it) }
+            DspSliderRow("IR Trim", S.trimDb, -24f, 12f, " dB", tokens) { S.setTrim(ctx, it) }
+            Text("ความยาว IR สูงสุด", color = tokens.textSecondary, fontSize = 11.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(500 to "0.5 s", 1000 to "1 s", 2000 to "2 s", 4000 to "4 s").forEach { (ms, lb) ->
+                    val on = S.maxMs == ms
+                    SmallActionPill(lb, if (on) tokens.accent else tokens.elevated, if (on) tokens.accentFg else tokens.textPrimary, Modifier.weight(1f)) {
+                        S.scope.launch { S.setMaxMs(ctx, ms) }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ToggleTile("Normalize", S.normalize, tokens, Modifier.weight(1f)) { S.scope.launch { S.setNormalize(ctx, !S.normalize) } }
+                ToggleTile("Trim Lead", S.trimLead, tokens, Modifier.weight(1f)) { S.scope.launch { S.setTrimLead(ctx, !S.trimLead) } }
+            }
+            Text("Latency 512 samples (≈10.7 ms @ 48 kHz) · ปิดอัตโนมัติตอนกดค้างฟังต้นฉบับ (A/B)", color = tokens.textMuted, fontSize = 10.sp)
         }
     }
 }

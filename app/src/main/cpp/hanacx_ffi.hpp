@@ -50,6 +50,13 @@ extern "C" {
     void  hanacx_set_params(void* engine, const HanacxDspParams* p);
     void  hanacx_process(void* engine, float* interleaved, uint32_t frames, float* out_tel);
     void  hanacx_rearm(void* engine);
+    // Impulse-response convolver. build() does the FFTs (non-real-time thread); install() is a pointer swap
+    // (audio thread) that returns the previous convolver, which must be released with dispose() off the audio thread.
+    void* hanacx_ir_build(const float* left, const float* right, uint32_t len, uint32_t ir_sr, uint32_t engine_sr,
+                          uint32_t max_ms, uint32_t normalize, uint32_t trim_lead);
+    void* hanacx_ir_install(void* engine, void* convolver);
+    void  hanacx_ir_dispose(void* convolver);
+    void  hanacx_set_ir_params(void* engine, uint32_t on, float mix_pct, float trim_db);
 }
 
 static_assert(sizeof(PeqBandCfg) == 20, "PeqBandCfg layout mismatch with Rust");

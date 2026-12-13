@@ -38,6 +38,9 @@ object NativeAudioBridge {
     external fun readTelemetry(outData: FloatArray): Boolean
     external fun readEngineInfo(outData: FloatArray): Boolean
     external fun rearmDsp()
+    external fun setImpulseResponse(left: FloatArray, right: FloatArray, irSampleRate: Int, maxMs: Int, normalize: Boolean, trimLead: Boolean): Boolean
+    external fun clearImpulseResponse()
+    external fun setIrParams(on: Boolean, mixPct: Float, trimDb: Float)
 }
 
 data class AudioRouteSnapshot(

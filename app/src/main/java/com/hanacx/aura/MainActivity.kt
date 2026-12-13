@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
         val hwSr = am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
         I18n.init(applicationContext)
         NativeAudioBridge.startEngine(hwSr)
+        ImpulseResponseStore.scope.launch { ImpulseResponseStore.init(applicationContext) }
         setContent { AuraRootApp(hwSr) }
     }
 
