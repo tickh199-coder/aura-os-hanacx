@@ -215,6 +215,8 @@ data class DspConfig(
     val clarityDb: Float = 0f,
     val deEsserOn: Boolean = true,
     val deEsserThreshDb: Float = -18f,
+    val transientKeepPct: Float = 100f,
+    val sibilanceGuard: Boolean = false,
     val deEsserDepthDb: Float = 1.5f,
     val bassEnhancePct: Float = 0f,
     val monitorGainDb: Float = 0f,

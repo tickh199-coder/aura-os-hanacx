@@ -122,6 +122,8 @@ object AuraPresetStorage {
         put("clarityDb", d.clarityDb.toDouble())
         put("deEsserOn", d.deEsserOn)
         put("deEsserThreshDb", d.deEsserThreshDb.toDouble())
+        put("transientKeepPct", d.transientKeepPct.toDouble())
+        put("sibilanceGuard", d.sibilanceGuard)
         put("deEsserDepthDb", d.deEsserDepthDb.toDouble())
         put("bassEnhancePct", d.bassEnhancePct.toDouble())
         put("monitorGainDb", d.monitorGainDb.toDouble())
@@ -264,6 +266,8 @@ object AuraPresetStorage {
             clarityDb = o.optDouble("clarityDb", def.clarityDb.toDouble()).toFloat(),
             deEsserOn = o.optBoolean("deEsserOn", def.deEsserOn),
             deEsserThreshDb = o.optDouble("deEsserThreshDb", def.deEsserThreshDb.toDouble()).toFloat(),
+            transientKeepPct = o.optDouble("transientKeepPct", def.transientKeepPct.toDouble()).toFloat(),
+            sibilanceGuard = o.optBoolean("sibilanceGuard", def.sibilanceGuard),
             deEsserDepthDb = o.optDouble("deEsserDepthDb", def.deEsserDepthDb.toDouble()).toFloat(),
             bassEnhancePct = o.optDouble("bassEnhancePct", def.bassEnhancePct.toDouble()).toFloat(),
             monitorGainDb = o.optDouble("monitorGainDb", def.monitorGainDb.toDouble()).toFloat(),

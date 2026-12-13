@@ -221,6 +221,18 @@ fun SoundLabScreen(
                                 DspSliderRow("Vocal Clarity (2.8 kHz)", dsp.clarityDb, 0f, 9f, " dB", tokens) { onUpdateDsp(dsp.copy(clarityDb = it)) }
                                 DspSliderRow("De-esser Depth", dsp.deEsserDepthDb, 0f, 8f, " dB", tokens) { onUpdateDsp(dsp.copy(deEsserDepthDb = it)) }
                                 DspSliderRow("De-esser Threshold", dsp.deEsserThreshDb, -36f, -6f, " dB", tokens) { onUpdateDsp(dsp.copy(deEsserThreshDb = it)) }
+                                DspSliderRow("Transient Preservation", dsp.transientKeepPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(transientKeepPct = (it / 5f).roundToInt() * 5f)) }
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(tokens.elevated).padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Sibilance Guard", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                        Text("ล็อกเพดานเสียงแหลมจัดอัตโนมัติ", color = tokens.textSecondary, fontSize = 11.sp)
+                                    }
+                                    Box(
+                                        Modifier.clip(RoundedCornerShape(8.dp)).background(if (dsp.sibilanceGuard) tokens.accent else tokens.hairline)
+                                            .clickable { onUpdateDsp(dsp.copy(sibilanceGuard = !dsp.sibilanceGuard)) }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) { Text(if (dsp.sibilanceGuard) "ACTIVE" else "OFF", color = if (dsp.sibilanceGuard) tokens.accentFg else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                                }
                             }
                         }
 
