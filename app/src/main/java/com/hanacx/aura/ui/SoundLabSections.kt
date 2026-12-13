@@ -844,6 +844,7 @@ private fun SpatialFullRackSection(
                 onUpdateDsp(dsp.copy(widthPct = 100f, stagePct = 50f, depthPct = 30f, heightPct = 0f, roomMixPct = 0f, roomSizePct = 100f, roomDampingPct = 35f, earlyRefPct = 20f, lateRefPct = 15f, roomBleedPct = 0f))
             }
         }
+        ConcertHallPanel(dsp, tokens, onUpdateDsp)
         DspSliderRow("Stereo Width (M/S)", dsp.widthPct, 0f, 200f, "%", tokens) { onUpdateDsp(dsp.copy(widthPct = it)) }
         DspSliderRow("Stage Distance (Haas)", dsp.stagePct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(stagePct = it)) }
         DspSliderRow("Depth Front / Back", dsp.depthPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(depthPct = it)) }
@@ -1117,4 +1118,74 @@ fun AutoEqImportExportDialog(
             }
         }
     )
+}
+
+
+// ---- Concert Hall: hall presets + decay (RT60) curve, formulas ported from the web build (chRt60 / chPre / chCurve) ----
+private data class HallPreset(val label: String, val mix: Float, val size: Float, val damp: Float, val early: Float, val late: Float)
+private val HALLS = listOf(
+    HallPreset("CHAMBER", 18f, 85f, 40f, 55f, 30f),
+    HallPreset("CONCERT", 30f, 120f, 32f, 50f, 42f),
+    HallPreset("GRAND", 38f, 138f, 26f, 45f, 55f),
+    HallPreset("CATHEDRAL", 46f, 150f, 20f, 30f, 72f)
+)
+private fun chRt60(size: Float) = 1.0f + (size.coerceIn(65f, 150f) / 100f - 0.65f) / 0.85f * 1.6f
+private fun chPreMs(stage: Float, size: Float) = (4f + 16f * (stage / 100f)) * minOf(1.5f, size / 100f)
+
+@Composable
+private fun ConcertHallPanel(dsp: DspConfig, tokens: AuraThemeTokens, onUpdateDsp: (DspConfig) -> Unit) {
+    val rt = chRt60(dsp.roomSizePct)
+    val pre = chPreMs(dsp.stagePct, dsp.roomSizePct)
+    val active = HALLS.firstOrNull {
+        dsp.roomMixPct.roundToInt() == it.mix.toInt() && dsp.roomSizePct.roundToInt() == it.size.toInt() &&
+            dsp.roomDampingPct.roundToInt() == it.damp.toInt() && dsp.earlyRefPct.roundToInt() == it.early.toInt() &&
+            dsp.lateRefPct.roundToInt() == it.late.toInt()
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        HALLS.forEach { h ->
+            val on = h == active
+            SmallActionPill(h.label, if (on) tokens.accent else tokens.elevated, if (on) tokens.accentFg else tokens.textPrimary, Modifier.weight(1f)) {
+                onUpdateDsp(dsp.copy(roomMixPct = h.mix, roomSizePct = h.size, roomDampingPct = h.damp, earlyRefPct = h.early, lateRefPct = h.late))
+            }
+        }
+    }
+    val accent = tokens.accent
+    val muted = tokens.textSecondary
+    val mix = dsp.roomMixPct / 100f
+    val opacity = 0.25f + 0.75f * minOf(1f, mix * 2.2f)
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(92.dp)) {
+        val w = size.width; val h = size.height; val pad = 14.dp.toPx(); val tMax = 2.8f
+        fun x(t: Float) = pad + (t / tMax) * (w - pad * 2)
+        fun y(db: Float) = h * 0.15f + (-db / 60f) * (h * 0.68f)
+        for (sec in 0..2) {
+            drawLine(muted.copy(alpha = 0.18f), androidx.compose.ui.geometry.Offset(x(sec.toFloat()), h * 0.1f),
+                androidx.compose.ui.geometry.Offset(x(sec.toFloat()), h * 0.82f), 1.dp.toPx(),
+                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4f, 8f)))
+        }
+        val lvl = -6f - (1f - minOf(1f, mix * 1.6f)) * 18f
+        val tEnd = minOf(tMax, rt * 1.05f)
+        val line = androidx.compose.ui.graphics.Path()
+        for (i in 0..60) {
+            val t = i / 60f * tEnd
+            val px = x(t); val py = y(maxOf(-60f, lvl - 60f * t / rt))
+            if (i == 0) line.moveTo(px, py) else line.lineTo(px, py)
+        }
+        val fill = androidx.compose.ui.graphics.Path().apply {
+            addPath(line); lineTo(x(tEnd), h * 0.82f); lineTo(x(0f), h * 0.82f); close()
+        }
+        drawPath(fill, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(accent.copy(alpha = 0.34f * opacity), Color.Transparent)))
+        drawPath(line, accent.copy(alpha = opacity), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
+        val sizeK = minOf(1.5f, dsp.roomSizePct / 100f)
+        for (k in 0 until 9) {
+            val t = (0.004f + 0.0045f * k) * sizeK + pre / 1000f * 0.5f
+            val hh = dsp.earlyRefPct / 100f * 38f * kotlin.math.exp(-k / 4.5f) * (h / 92f)
+            drawLine(accent.copy(alpha = 0.8f), androidx.compose.ui.geometry.Offset(x(t), h * 0.82f),
+                androidx.compose.ui.geometry.Offset(x(t), h * 0.82f - hh), 1.5.dp.toPx())
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("RT60 ${"%.1f".format(rt)} s", color = tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text("PRE-DELAY ${pre.roundToInt()} ms", color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+        Text("WET ${dsp.roomMixPct.roundToInt()}%", color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+    }
 }

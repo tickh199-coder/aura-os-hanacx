@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.hanacx.aura.ui.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val am = getSystemService(AudioManager::class.java)
         val hwSr = am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
+        I18n.init(applicationContext)
         NativeAudioBridge.startEngine(hwSr)
         setContent { AuraRootApp(hwSr) }
     }
@@ -101,7 +103,8 @@ fun AuraRootApp(hwSr: Int = 48000) {
     var dotGridOn by remember { mutableStateOf(true) }
     var panelAlpha by remember { mutableFloatStateOf(0.84f) }
     var uiFontScale by remember { mutableStateOf(UiFontScale.STANDARD) }
-    var appLanguage by remember { mutableStateOf(AppLanguage.TH) }
+    val appLanguage = I18n.lang
+    val i18nCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
 
     val tokens = rememberAnimatedThemeTokens(themeId, customAccent)
 
@@ -535,7 +538,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                     subPage = settingsSub,
                                     onSelectSubPage = { settingsSub = it },
                                     appLanguage = appLanguage,
-                                    onLanguage = { appLanguage = it },
+                                    onLanguage = { I18n.setLanguage(i18nCtx, it) },
                                     themeId = themeId,
                                     customAccent = customAccent,
                                     auroraPal = auroraPal,
@@ -769,7 +772,7 @@ fun SettingsScreen(
                                     .padding(vertical = 11.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(lang.label, color = if (sel) tokens.accentFg else tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                androidx.compose.material3.Text(lang.label, color = if (sel) tokens.accentFg else tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
