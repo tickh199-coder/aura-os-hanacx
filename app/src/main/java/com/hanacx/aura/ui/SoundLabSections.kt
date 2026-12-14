@@ -10,6 +10,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -936,15 +937,7 @@ private fun SpatialFullRackSection(
         DspSliderRow("Room Stereo Bleed", dsp.roomBleedPct, 0f, 60f, "%", tokens) { onUpdateDsp(dsp.copy(roomBleedPct = it)) }
     }
 
-    ProCard("Bauer BS2B Headphone Crossfeed", "ลดความล้าหูฟังด้วยการจำลองการข้ามช่องธรรมชาติ", tokens, alpha) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Headphone Crossfeed", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Switch(checked = dsp.crossfeedOn, onCheckedChange = { onUpdateDsp(dsp.copy(crossfeedOn = it)) })
-        }
-        DspSliderRow("Crossfeed Level", dsp.crossfeedLevelDb, 3f, 12f, " dB", tokens) { onUpdateDsp(dsp.copy(crossfeedLevelDb = it)) }
-        DspSliderRow("Low-Pass Corner (Fc)", dsp.crossfeedFc, 350f, 1400f, " Hz", tokens) { onUpdateDsp(dsp.copy(crossfeedFc = it)) }
-        DspSliderRow("ITD Interaural Delay", dsp.crossfeedDelayUs, 100f, 450f, " μs", tokens) { onUpdateDsp(dsp.copy(crossfeedDelayUs = it)) }
-    }
+    CrossfeedCard(dsp, tokens, alpha, onUpdateDsp)
 }
 
 @Composable
@@ -1416,5 +1409,218 @@ private fun PeqNumField(value: Float, min: Float, max: Float, decimals: Int, tok
             cursorBrush = SolidColor(tokens.accent),
             modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused && !focused) text = fmt(value); focused = it.isFocused }
         )
+    }
+}
+
+
+private data class CfPreset(val name: String, val sub: String, val level: Float, val fc: Float, val delay: Float)
+private val CF_PRESETS = listOf(
+    CfPreset("Light", "Jan Meier", 9.5f, 650f, 280f),
+    CfPreset("Natural", "bs2b default", 4.5f, 700f, 250f),
+    CfPreset("Chu Moy", "", 6f, 700f, 250f),
+    CfPreset("Strong", "", 3.5f, 750f, 300f)
+)
+private enum class CfHpType(val label: String, val preset: Int, val re: Regex) {
+    SPEAKER("ลำโพง (ปิด)", -1, Regex("speaker|hdmi|displayport|monitor|built-?in|internal|soundbar|boombox|homepod|echo|realtek|ลำโพง", RegexOption.IGNORE_CASE)),
+    OPEN("ครอบหูเปิด", 0, Regex("hd\\s?-?(5\\d{2}|6\\d{2}|8\\d{2})\\b|dt\\s?-?(880|990|1990)|\\bk\\s?-?(5\\d{2}|7\\d{2})\\b|arya|\\bhe\\s?-?\\d{3}|sundara|ananda|edition\\s?xs|hifiman|ath-?(ad|r70)|r70x|t5p|grado|\\bsr\\s?\\d{3}", RegexOption.IGNORE_CASE)),
+    IEM("อินเอียร์", 1, Regex("in-?ear|\\biem\\b|ear-?buds?|\\bbuds?\\b|airpods|\\bpods\\b|\\btws\\b|\\bwf-|\\bie\\s?-?\\d{2,3}\\b|\\bse\\s?-?\\d{3}\\b|\\bkz\\b|moondrop|etymotic|\\ber\\d|blessing|starfield|aria|\\bcx\\s?\\d|galaxy buds|freebuds|nothing ear|soundcore|liberty|haylou|kunten", RegexOption.IGNORE_CASE)),
+    CLOSED("ครอบหูปิด", 1, Regex("\\bwh-|\\bxm\\s?-?\\d|\\bbose\\b|quietcomfort|\\bqc\\s?-?\\d|nc\\s?-?700|ath-?m\\d|\\bm50|dt\\s?-?(770|1770)|\\bk371|momentum|\\bpx\\s?-?\\d|\\bjbl\\b|headset|headphone|หูฟัง", RegexOption.IGNORE_CASE));
+}
+
+@Composable
+private fun CrossfeedCard(dsp: DspConfig, tokens: AuraThemeTokens, alpha: Float, onUpdateDsp: (DspConfig) -> Unit) {
+    val on = dsp.crossfeedOn
+    val cross = Math.pow(10.0, -dsp.crossfeedLevelDb / 20.0).toFloat()
+    val g = 20f * kotlin.math.log10(kotlin.math.max(0.05f, 1f - cross))
+    // live copy so the drag handler never works on a stale config
+    val cur by rememberUpdatedState(dsp)
+    val upd by rememberUpdatedState(onUpdateDsp)
+    var abPrev by remember { mutableStateOf<Boolean?>(null) }
+    var hpName by remember { mutableStateOf("") }
+    var hpMode by remember { mutableStateOf<CfHpType?>(null) }
+    var hpNote by remember { mutableStateOf("") }
+
+    fun dirDb(f: Float): Float = if (on) g / (1f + (f / dsp.crossfeedFc) * (f / dsp.crossfeedFc)) else 0f
+    fun crsDb(f: Float): Float { val r = f / dsp.crossfeedFc; return -dsp.crossfeedLevelDb - 10f * kotlin.math.log10(1f + r * r * r * r) }
+
+    fun applyHp(t: CfHpType, why: String) {
+        hpMode = t
+        if (t.preset < 0) {
+            upd(cur.copy(crossfeedOn = false))
+            hpNote = "$why → ${t.label}: ปิด Crossfeed"
+        } else {
+            val pr = CF_PRESETS[t.preset]
+            upd(cur.copy(crossfeedOn = true, crossfeedLevelDb = pr.level, crossfeedFc = pr.fc, crossfeedDelayUs = pr.delay))
+            hpNote = "$why → ${t.label}: พรีเซ็ต ${pr.name}"
+        }
+    }
+
+    ProCard("Headphone Crossfeed", "ใช้กับหูฟังเท่านั้น (ถ้าใช้ลำโพงให้ปิด) • LP head-shadow + ITD delay", tokens, alpha) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (on) "เปิดอยู่ — ย่านต่ำจากแต่ละข้างไหลข้ามไปอีกหูแบบฟังจากลำโพง" else "ปิดอยู่ — แตะสวิตช์หรือลากจุดบนกราฟเพื่อเปิด",
+                color = tokens.textSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f)
+            )
+            Switch(checked = on, onCheckedChange = { onUpdateDsp(dsp.copy(crossfeedOn = it)) })
+        }
+
+        // top-down head diagram
+        Canvas(Modifier.fillMaxWidth().height(110.dp).padding(horizontal = 4.dp)) {
+            val sx = size.width / 340f; val sy = size.height / 124f
+            fun o(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(x * sx, y * sy)
+            val strokeW = (1f + cross * 5f) * sx
+            val col = tokens.accent.copy(alpha = if (on) 0.95f else 0.25f)
+            val eff = if (on) null else androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4f * sx, 12f * sx))
+            val st = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeW, cap = androidx.compose.ui.graphics.StrokeCap.Round, pathEffect = eff)
+            val p1 = androidx.compose.ui.graphics.Path().apply { moveTo(62f * sx, 48f * sy); cubicTo(100f * sx, -8f * sy, 244f * sx, -10f * sy, 212f * sx, 55f * sy) }
+            val p2 = androidx.compose.ui.graphics.Path().apply { moveTo(278f * sx, 76f * sy); cubicTo(240f * sx, 130f * sy, 96f * sx, 132f * sy, 128f * sx, 69f * sy) }
+            drawPath(p1, col, style = st); drawPath(p2, col, style = st)
+            val line = tokens.textSecondary
+            drawLine(line, o(64f, 62f), o(124f, 62f), 2f * sx, androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(line, o(276f, 62f), o(216f, 62f), 2f * sx, androidx.compose.ui.graphics.StrokeCap.Round)
+            drawRoundRect(tokens.elevated, o(44f, 40f), androidx.compose.ui.geometry.Size(18f * sx, 44f * sy), androidx.compose.ui.geometry.CornerRadius(6f * sx))
+            drawRoundRect(tokens.elevated, o(278f, 40f), androidx.compose.ui.geometry.Size(18f * sx, 44f * sy), androidx.compose.ui.geometry.CornerRadius(6f * sx))
+            drawRoundRect(tokens.strong, o(44f, 40f), androidx.compose.ui.geometry.Size(18f * sx, 44f * sy), androidx.compose.ui.geometry.CornerRadius(6f * sx), style = androidx.compose.ui.graphics.drawscope.Stroke(1f))
+            drawRoundRect(tokens.strong, o(278f, 40f), androidx.compose.ui.geometry.Size(18f * sx, 44f * sy), androidx.compose.ui.geometry.CornerRadius(6f * sx), style = androidx.compose.ui.graphics.drawscope.Stroke(1f))
+            drawCircle(tokens.elevated, 36f * sx, o(170f, 62f))
+            drawCircle(tokens.strong, 36f * sx, o(170f, 62f), style = androidx.compose.ui.graphics.drawscope.Stroke(1f))
+        }
+        Text("${dsp.crossfeedDelayUs.roundToInt()} µs  ≈ ${"%.1f".format(dsp.crossfeedDelayUs * 343f / 1e4f)} cm", color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+
+        // response graph: x = head-shadow cutoff, y = feed level (draggable)
+        val gx0 = 34f; val gx1 = 328f; val gy0 = 14f; val gy1 = 160f; val gw = 340f; val gh = 190f
+        fun xOf(f: Float) = gx0 + (gx1 - gx0) * (kotlin.math.ln(f / 20f) / kotlin.math.ln(1000f))
+        fun yOf(db: Float) = gy0 + (gy1 - gy0) * (-db / 30f).coerceIn(0f, 1.2f)
+        fun fOf(x: Float) = 20f * Math.pow(1000.0, ((x - gx0) / (gx1 - gx0)).toDouble().coerceIn(0.0, 1.0)).toFloat()
+        fun dOf(y: Float) = -30f * (y - gy0) / (gy1 - gy0)
+        Canvas(
+            Modifier.fillMaxWidth().aspectRatio(gw / gh)
+                .pointerInput(Unit) {
+                    fun handle(pos: androidx.compose.ui.geometry.Offset) {
+                        val px = pos.x / size.width * gw; val py = pos.y / size.height * gh
+                        val fc = ((fOf(px).coerceIn(300f, 1200f)) / 10f).roundToInt() * 10f
+                        val lvl = (((-dOf(py) - 3.0103f).coerceIn(3f, 12f)) * 2f).roundToInt() / 2f
+                        upd(cur.copy(crossfeedOn = true, crossfeedFc = fc, crossfeedLevelDb = lvl))
+                    }
+                    detectDragGestures(onDragStart = { handle(it) }) { change, _ -> change.consume(); handle(change.position) }
+                }
+        ) {
+            val sx = size.width / gw; val sy = size.height / gh
+            fun pt(f: Float, db: Float) = androidx.compose.ui.geometry.Offset(xOf(f) * sx, yOf(db) * sy)
+            listOf(100f, 1000f, 10000f).forEach { f -> drawLine(tokens.hairline, pt(f, 0f).copy(y = gy0 * sy), pt(f, 0f).copy(y = gy1 * sy), 1f) }
+            listOf(0f, -10f, -20f, -30f).forEach { d -> drawLine(tokens.hairline, androidx.compose.ui.geometry.Offset(gx0 * sx, yOf(d) * sy), androidx.compose.ui.geometry.Offset(gx1 * sx, yOf(d) * sy), 1f) }
+            val dir = androidx.compose.ui.graphics.Path(); val crs = androidx.compose.ui.graphics.Path()
+            for (i in 0..120) {
+                val f = 20f * Math.pow(1000.0, i / 120.0).toFloat()
+                val a = pt(f, dirDb(f)); val b = pt(f, crsDb(f))
+                if (i == 0) { dir.moveTo(a.x, a.y); crs.moveTo(b.x, b.y) } else { dir.lineTo(a.x, a.y); crs.lineTo(b.x, b.y) }
+            }
+            val fill = androidx.compose.ui.graphics.Path().apply { addPath(crs); lineTo(gx1 * sx, gy1 * sy); lineTo(gx0 * sx, gy1 * sy); close() }
+            drawPath(fill, tokens.accent.copy(alpha = if (on) 0.16f else 0.06f))
+            drawPath(dir, tokens.textSecondary, style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f * sx, pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f, 8f))))
+            drawPath(crs, tokens.accent, style = androidx.compose.ui.graphics.drawscope.Stroke(2.4f * sx, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            val hxy = pt(dsp.crossfeedFc, -(dsp.crossfeedLevelDb + 3.0103f))
+            drawLine(tokens.accent.copy(alpha = 0.55f), hxy.copy(y = gy0 * sy), hxy.copy(y = gy1 * sy), 1f)
+            drawCircle(tokens.accent.copy(alpha = 0.2f), 15f * sx, hxy)
+            drawCircle(tokens.accent, 6.5f * sx, hxy)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("┄ เสียงตรง (หูข้างเดียวกัน)", color = tokens.textSecondary, fontSize = 10.sp)
+            Text("━ เสียงข้ามหู · ลากจุดเพื่อปรับ", color = tokens.accent, fontSize = 10.sp)
+        }
+
+        // hold-to-compare
+        val held = abPrev != null
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                .background(if (held) tokens.accent else tokens.elevated)
+                .pointerInput(Unit) {
+                    detectTapGestures(onPress = {
+                        if (abPrev == null) { abPrev = cur.crossfeedOn; upd(cur.copy(crossfeedOn = !cur.crossfeedOn)) }
+                        try { tryAwaitRelease() } finally {
+                            abPrev?.let { upd(cur.copy(crossfeedOn = it)) }; abPrev = null
+                        }
+                    })
+                }
+                .padding(vertical = 11.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                if (held) (if (dsp.crossfeedOn) "กำลังฟังแบบมี Crossfeed" else "กำลังฟังต้นฉบับ")
+                else if (on) "กดค้างเพื่อฟังต้นฉบับ (ไม่มี Crossfeed)" else "กดค้างเพื่อฟังแบบมี Crossfeed",
+                color = if (held) tokens.accentFg else tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        // presets
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CF_PRESETS.forEach { pr ->
+                val act = pr.level == dsp.crossfeedLevelDb && pr.fc == dsp.crossfeedFc && pr.delay == dsp.crossfeedDelayUs
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
+                        .background(if (act) tokens.accent else tokens.elevated)
+                        .border(1.dp, tokens.hairline, RoundedCornerShape(9.dp))
+                        .clickable { onUpdateDsp(dsp.copy(crossfeedOn = true, crossfeedLevelDb = pr.level, crossfeedFc = pr.fc, crossfeedDelayUs = pr.delay)) }
+                        .padding(vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(pr.name, color = if (act) tokens.accentFg else tokens.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    if (pr.sub.isNotEmpty()) Text(pr.sub, color = if (act) tokens.accentFg else tokens.textSecondary, fontSize = 9.sp, maxLines = 1)
+                    Text("-${"%.1f".format(pr.level)} dB · ${pr.fc.roundToInt()} Hz", color = if (act) tokens.accentFg else tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 8.sp, maxLines = 1)
+                }
+            }
+        }
+
+        DspSliderRow("Feed level  (น้อย = ผสมแรง · มาก = ผสมเบา)", dsp.crossfeedLevelDb, 3f, 12f, " dB", tokens) { onUpdateDsp(dsp.copy(crossfeedLevelDb = (it * 2f).roundToInt() / 2f)) }
+        DspSliderRow("Head-shadow cutoff  (มาตรฐาน ≈ 700 Hz)", dsp.crossfeedFc, 300f, 1200f, " Hz", tokens) { onUpdateDsp(dsp.copy(crossfeedFc = (it / 10f).roundToInt() * 10f)) }
+        DspSliderRow("Interaural delay  (≈ ${"%.1f".format(dsp.crossfeedDelayUs * 343f / 1e4f)} cm ทางอ้อมรอบศีรษะ)", dsp.crossfeedDelayUs, 0f, 600f, " µs", tokens) { onUpdateDsp(dsp.copy(crossfeedDelayUs = (it / 10f).roundToInt() * 10f)) }
+
+        // channel separation readout (calculated from the settings, not measured)
+        Text("ถ้ามีเสียงอยู่ซ้ายสุด หูแต่ละข้างได้ยินเท่าไร", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        listOf(dsp.crossfeedFc / 4f, dsp.crossfeedFc, dsp.crossfeedFc * 4f).forEach { f ->
+            val d = dirDb(f); val c = crsDb(f); val sep = d - c
+            fun pct(db: Float) = ((1f + db / 30f).coerceIn(0f, 1f))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (f >= 1000f) "${"%.1f".format(f / 1000f)} kHz" else "${(f / 10f).roundToInt() * 10} Hz", color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, modifier = Modifier.width(58.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(tokens.hairline)) { Box(Modifier.fillMaxHeight().fillMaxWidth(pct(d)).background(tokens.textSecondary)) }
+                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(tokens.hairline)) { Box(Modifier.fillMaxHeight().fillMaxWidth(if (on) pct(c) else 0f).background(tokens.accent)) }
+                }
+                Text(if (on) (if (sep > 40f) "> 40 dB" else "${"%.1f".format(sep)} dB") else "—", color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, modifier = Modifier.width(60.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+            }
+        }
+        Text("แถบเทา = หูซ้าย · แถบสี = หูขวา · คำนวณจากค่าที่ตั้งไว้ ไม่ใช่การวัดเสียงจริง", color = tokens.textMuted, fontSize = 10.sp)
+
+        // headphone match
+        Text("จับคู่ตามรุ่นหูฟัง", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(tokens.hairline).padding(horizontal = 10.dp, vertical = 9.dp)) {
+                if (hpName.isEmpty()) Text("ค้นหารุ่น เช่น GK Kunten, HD 650", color = tokens.textMuted, fontSize = 11.sp)
+                BasicTextField(
+                    value = hpName, onValueChange = { hpName = it }, singleLine = true,
+                    textStyle = TextStyle(color = tokens.textPrimary, fontSize = 12.sp),
+                    cursorBrush = SolidColor(tokens.accent), modifier = Modifier.fillMaxWidth()
+                )
+            }
+            SmallActionPill("ตรวจจับ", tokens.accent, tokens.accentFg, Modifier) {
+                val t = CfHpType.entries.firstOrNull { it.re.containsMatchIn(hpName) }
+                if (t != null) applyHp(t, hpName.trim()) else hpNote = "ไม่รู้จักรุ่นนี้ — เลือกประเภทหูฟังด้านล่างแทน"
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            CfHpType.entries.forEach { t ->
+                val sel = hpMode == t
+                Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                        .background(if (sel) tokens.accent else tokens.elevated)
+                        .border(1.dp, tokens.hairline, RoundedCornerShape(8.dp))
+                        .clickable { applyHp(t, "เลือกเอง") }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) { Text(t.label, color = if (sel) tokens.accentFg else tokens.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+            }
+        }
+        if (hpNote.isNotEmpty()) Text(hpNote, color = tokens.textSecondary, fontSize = 11.sp)
+        Text("ค่าที่ตั้งเป็นจุดเริ่มต้นตามประเภทหูฟัง ไม่ใช่ค่าวัดรายรุ่น", color = tokens.textMuted, fontSize = 10.sp)
     }
 }
