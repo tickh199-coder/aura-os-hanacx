@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hanacx.aura.model.DspConfig
 import com.hanacx.aura.model.EngineTelemetry
-import com.hanacx.aura.ui.theme.AuraThemeTokens
+import com.hanacx.aura.model.AuraThemeTokens
 import kotlin.math.*
 
 /**
