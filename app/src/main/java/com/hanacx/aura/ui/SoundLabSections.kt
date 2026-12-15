@@ -35,6 +35,8 @@ import com.hanacx.aura.audio.NativeAudioBridge
 import com.hanacx.aura.model.*
 import com.hanacx.aura.ui.theme.*
 import kotlin.math.roundToInt
+import kotlin.math.abs
+import kotlin.math.sqrt
 
 @Composable
 fun SoundLabScreen(
@@ -259,6 +261,9 @@ fun SoundLabScreen(
                         }
 
                         LabMode.NEURAL -> {
+                            BestSoundMasterCard(dsp, telemetry, spectrum64, isPlaying, tokens, alpha, onUpdateDsp)
+                            NeuralInsightCard(dsp, spectrum64, isPlaying, tokens, alpha, onUpdateDsp)
+                            NeuralObserverCard(telemetry, spectrum64, isPlaying, tokens, alpha)
                             NeuralStemAndHardwareSection(
                                 dsp = dsp,
                                 telemetry = telemetry,
@@ -1010,6 +1015,22 @@ private fun NeuralStemAndHardwareSection(
 
     ProCard("Vectorscope, Hardware Route & Protection", "สถานะ Oboe Low-Latency, ค่า Latency จริง และตัวกู้คืน DSP", tokens, alpha) {
         VectorscopeCanvas(scopeXy32 = scopeXy32, corr = telemetry.corr, lDb = telemetry.lDb, rDb = telemetry.rDb, tokens = tokens)
+        val monCells = listOf(
+            "IN / OUT LEVEL" to "${"%.0f".format(telemetry.preRmsDb)} / ${"%.0f".format(telemetry.postRmsDb)} dB",
+            "LEFT / RIGHT RMS" to "${"%.0f".format(telemetry.lDb)} / ${"%.0f".format(telemetry.rDb)} dB",
+            "LIMITER GR" to "${"%.1f".format(telemetry.limGrDb)} dB (${if (telemetry.limGrDb < -3f) "HOT" else "OK"})",
+            "STEREO DELAY" to "${"%.1f".format(7f * dsp.roomSizePct / 100f)} ms"
+        )
+        monCells.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                pair.forEach { (k, v) ->
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(tokens.elevated).padding(8.dp)) {
+                        Text(k, color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
+                        Text(v, color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
         val rows = listOf(
             "Output Route" to "${routeInfo.routeName} (${routeInfo.routeKind})",
             "Audio Engine" to "${if (routeInfo.aaudio) "AAudio" else "OpenSL ES"} · ${routeInfo.sharingModeLabel()}",
@@ -1622,5 +1643,66 @@ private fun CrossfeedCard(dsp: DspConfig, tokens: AuraThemeTokens, alpha: Float,
         }
         if (hpNote.isNotEmpty()) Text(hpNote, color = tokens.textSecondary, fontSize = 11.sp)
         Text("ค่าที่ตั้งเป็นจุดเริ่มต้นตามประเภทหูฟัง ไม่ใช่ค่าวัดรายรุ่น", color = tokens.textMuted, fontSize = 10.sp)
+    }
+}
+
+
+/** Neural Observer: 8 read-only gauges derived from the live spectrum and telemetry (no PCM is touched). */
+@Composable
+private fun NeuralObserverCard(
+    telemetry: EngineTelemetry, spectrum64: FloatArray, isPlaying: Boolean, tokens: AuraThemeTokens, alpha: Float
+) {
+    val spec by rememberUpdatedState(spectrum64)
+    val tel by rememberUpdatedState(telemetry)
+    var assist by remember { mutableStateOf(true) }
+    val labels = listOf("Tonal Attention", "Temporal Novelty", "Temporal Persistence", "Competition Selectivity",
+        "Stereo Asymmetry", "Noise Attention", "Band Sensitivity", "Evidence Strength")
+    var vals by remember { mutableStateOf(FloatArray(8)) }
+    LaunchedEffect(isPlaying) {
+        var prev = FloatArray(64)
+        var nov = 0f
+        while (true) {
+            kotlinx.coroutines.delay(120)
+            val sp = spec; val t = tel
+            if (!isPlaying || sp.size < 64) { vals = FloatArray(8) { vals[it] * 0.85f }; continue }
+            val mean = sp.take(64).average().toFloat().coerceAtLeast(1e-4f)
+            val mx = sp.take(64).max()
+            var diff = 0f; for (i in 0 until 64) diff += abs(sp[i] - prev[i]); diff /= 64f
+            prev = sp.copyOf(64)
+            nov += (diff * 12f - nov) * 0.35f
+            val hf = (44 until 64).map { sp[it] }.average().toFloat()
+            val flat = hf / mean
+            val peak = sp.take(64).map { it }.sorted().takeLast(6).average().toFloat()
+            val e = floatArrayOf(t.bassE, t.midE, t.highE)
+            val em = e.average().toFloat(); val ev = e.map { (it - em) * (it - em) }.average().toFloat()
+            val n = floatArrayOf(
+                ((mx - mean) * 1.6f), nov, 1f - nov, ((peak - mean) * 2.2f),
+                (abs(t.lDb - t.rDb) / 12f + (1f - t.corr) * 0.5f), (flat - 0.6f) * 1.5f + hf * 0.5f,
+                sqrt(ev) * 3f, ((t.preRmsDb + 60f) / 45f)
+            )
+            val old = vals
+            vals = FloatArray(8) { old[it] + ((n[it].coerceIn(0f, 1f) * 100f) - old[it]) * 0.3f }
+        }
+    }
+    ProCard("Neural Observer (Read-Only)", "วิเคราะห์ลักษณะเสียงคู่ขนาน ไม่แก้ไข PCM โดยตรง • คำนวณจากสเปกตรัมสดและเทเลเมทรี", tokens, alpha) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Assist: ${if (assist) "PERMITTED" else "OFF"}", color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+            Box(
+                Modifier.clip(RoundedCornerShape(8.dp)).background(if (assist) tokens.accent else tokens.hairline)
+                    .clickable { assist = !assist }.padding(horizontal = 12.dp, vertical = 6.dp)
+            ) { Text(if (assist) "ON" else "OFF", color = if (assist) tokens.accentFg else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+        }
+        labels.forEachIndexed { i, lbl ->
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(lbl, color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                    Text("${vals[i].roundToInt()}%", color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(tokens.hairline)) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth((vals[i] / 100f).coerceIn(0f, 1f)).background(tokens.accent))
+                }
+            }
+        }
+        Text("Worker: ${if (isPlaying) "ทำงาน (ขนาน)" else "ว่าง"} • ค่าเป็นดัชนีประมาณจากสัญญาณจริง ไม่ใช่โมเดล neural", color = tokens.textMuted, fontSize = 10.sp)
     }
 }
