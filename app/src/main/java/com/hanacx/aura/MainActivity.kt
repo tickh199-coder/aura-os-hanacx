@@ -76,10 +76,10 @@ class MainActivity : ComponentActivity() {
 
 
 enum class SettingsSubPage(val title: String, val desc: String) {
-    AUDIO("Audio Output & Engine", "Buffer size, Sample rate, Oboe AAudio / OpenSL ES และ Latency จริง"),
-    VISUALS("Theme & Appearance", "เปลี่ยน 5 ธีมวัสดุฮาร์ดแวร์, สีเน้นอิสระ, Dot-Matrix และความโปร่งใส"),
-    MATRIX("Connection Matrix", "ตรวจสอบสถานะการเชื่อมต่อจริง: Kotlin ↔ C++26 ↔ Rust DSP"),
-    ABOUT("About HANAC-X", "สถาปัตยกรรมระบบเสียง 64-bit และข้อมูลเวอร์ชัน")
+    AUDIO("Audio Output & Generators", "Buffer size, Sample rate, แหล่งกำเนิดเสียงทดสอบ (Pink Noise / Sine Sweep / 1 kHz) และสถานะ Oboe จริง"),
+    VISUALS("Theme & Appearance", "เปลี่ยน 5 ธีมวัสดุฮาร์ดแวร์, สีเน้นอิสระ, Dot-Matrix, รูปพื้นหลัง และรูปปกเพลง"),
+    MATRIX("Connection Matrix", "ตรวจสอบสถานะการเชื่อมต่อโค้ดจริง: เชื่อมต่อแล้ว, มีโครงสร้าง, ต้องยืนยัน, แนวคิด"),
+    ABOUT("About HANAC-X", "สถาปัตยกรรมระบบเสียง, ส่งออก/นำเข้า AutoEQ และ JSON Config และล้างรูปภาพที่อัปโหลด")
 }
 
 @Composable
@@ -149,6 +149,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
             var playToken by remember { mutableIntStateOf(0) }
 
             var isPlaying by remember { mutableStateOf(false) }
+            var testSignal by remember { mutableStateOf(0) }
             var captureActive by remember { mutableStateOf(false) }
             var captureMode by remember { mutableStateOf(ExternalCaptureMode.APP_AUDIO) }
             var captureLevelDb by remember { mutableFloatStateOf(-60f) }
@@ -564,7 +565,15 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                     onAuroraBright = { auroraBright = it },
                                     onToggleDotGrid = { dotGridOn = it },
                                     onPanelAlpha = { panelAlpha = it },
-                                    onFontScale = { }
+                                    onFontScale = { },
+                                    testSignal = if (isPlaying && activeIdx < 0 && activeRadio == null) testSignal else 0,
+                                    onTestSignal = { k ->
+                                        testSignal = k
+                                        if (k == 0) { streamer.stop(); isPlaying = false }
+                                        else { activeRadio = null; activeIdx = -1; streamer.playTestSignal(k, hwSr); isPlaying = true }
+                                    },
+                                    onOpenAutoEq = { showAutoEqDialog = true },
+                                    onClearImages = { AuraImageKind.entries.forEach { AuraImages.clear(ctx, it) } }
                                 )
                             }
                         }
@@ -946,7 +955,11 @@ fun SettingsScreen(
     onAuroraBright: (Float) -> Unit,
     onToggleDotGrid: (Boolean) -> Unit,
     onPanelAlpha: (Float) -> Unit,
-    onFontScale: (UiFontScale) -> Unit
+    onFontScale: (UiFontScale) -> Unit,
+    testSignal: Int = 0,
+    onTestSignal: (Int) -> Unit = {},
+    onOpenAutoEq: () -> Unit = {},
+    onClearImages: () -> Unit = {}
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
         if (subPage == null) {
@@ -1016,7 +1029,36 @@ fun SettingsScreen(
             }
 
             when (subPage) {
-                SettingsSubPage.AUDIO -> item {
+                SettingsSubPage.AUDIO -> {
+                item {
+                    ProCard("Test Signal Generators", "แหล่งกำเนิดเสียงสำหรับวัดและทดสอบระบบ ผ่าน DSP และ Limiter เส้นทางเดียวกับเพลง", tokens, panelAlpha) {
+                        val gens = listOf(
+                            Triple(1, "Pink Noise", "สเปกตรัมเรียบแบบ 1/f ≈ −18 dBFS RMS"),
+                            Triple(2, "Sine Sweep", "ไล่ความถี่ 20 Hz → 20 kHz (log) วนซ้ำ"),
+                            Triple(3, "1 kHz Tone", "ไซน์ −20 dBFS สำหรับเช็กระดับ/ซ้าย-ขวา")
+                        )
+                        gens.forEach { (id, name, desc) ->
+                            val on = testSignal == id
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                    .background(if (on) tokens.accent.copy(alpha = 0.16f) else tokens.elevated)
+                                    .border(1.dp, if (on) tokens.accent else tokens.hairline, RoundedCornerShape(10.dp))
+                                    .clickable { onTestSignal(if (on) 0 else id) }.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(name, color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(desc, color = tokens.textSecondary, fontSize = 11.sp)
+                                }
+                                Text(if (on) "PLAYING" else "START", color = if (on) tokens.accent else tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (testSignal != 0) {
+                            Text("ลดระดับเสียงก่อนเล่นนาน ๆ — สัญญาณทดสอบดังต่อเนื่อง", color = tokens.textMuted, fontSize = 10.sp)
+                        }
+                    }
+                }
+                item {
                     ProCard("Hardware Audio Engine Status", "สถานะ Oboe Low-Latency, เส้นทางเสียง และค่าบัฟเฟอร์ปัจจุบัน", tokens, panelAlpha) {
                         listOf(
                             "Output Device" to "${routeInfo.routeName} (${routeInfo.routeKind})",
@@ -1036,44 +1078,69 @@ fun SettingsScreen(
                         }
                     }
                 }
+                }
 
                 SettingsSubPage.VISUALS -> item {
                     ThemeSettings(themeId, customAccent, auroraPal, auroraBright, dotGridOn, panelAlpha, uiFontScale, tokens,
                         onTheme, onCustomAccent, onAuroraPal, onAuroraBright, onToggleDotGrid, onPanelAlpha, onFontScale)
                 }
 
-                SettingsSubPage.MATRIX -> item {
-                    ProCard("Connection Matrix (Kotlin ↔ C++26 ↔ Rust)", "ตรวจสอบเส้นทางสัญญาณและการเชื่อมต่อ ABI จริงในเครื่องยนต์", tokens, panelAlpha) {
-                        listOf(
-                            "Native DSP Parameter Vector" to "266 floats (1,064 B static_assert) · SYNCED",
-                            "Real-time Telemetry Bridge" to "160 floats · 60 Hz polling · CONNECTED",
-                            "64-Band Log RTA Filterbank" to "25 Hz – 18 kHz (Q=4.2) · CONNECTED",
-                            "Vectorscope Stereo XY" to "16 interleaved L/R pairs · CONNECTED",
-                            "32-Band Parametric EQ" to "64-bit TDF-II Biquads + AutoEQ · CONNECTED",
-                            "4-Band Dynamic EQ & LR4" to "Above/Below + Linkwitz-Riley · CONNECTED",
-                            "8-Ch Hadamard FDN + BS2B" to "True-Stereo Reverb + Crossfeed · CONNECTED",
-                            "ITU-R BS.1770-4 & 4x TP Limiter" to "Lookahead + LUFS + Crest · CONNECTED"
-                        ).forEach { (k, v) ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(tokens.elevated).padding(horizontal = 10.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(k, color = tokens.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                                Text(v, color = Color(0xFF34D399), fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                SettingsSubPage.MATRIX -> {
+                    item {
+                        ProCard("Connection Matrix", "สถานะจริงของแต่ละฟังก์ชันใน Kotlin ↔ C++26 ↔ Rust DSP", tokens, panelAlpha) {
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                MatrixStatus.entries.forEach { st ->
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        MatrixBadge(st, tokens)
+                                        Text(st.desc, color = tokens.textSecondary, fontSize = 10.sp, lineHeight = 13.sp)
+                                    }
+                                }
                             }
+                        }
+                    }
+                    items(MATRIX_ITEMS) { m ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(tokens.surface.copy(alpha = panelAlpha))
+                                .border(1.dp, tokens.hairline, RoundedCornerShape(12.dp)).padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(m.group.uppercase(), color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
+                                Text(m.name, color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(m.hook, color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                            }
+                            MatrixBadge(m.status, tokens)
                         }
                     }
                 }
 
-                SettingsSubPage.ABOUT -> item {
-                    ProCard("AURA OS // HANAC-X Sound Lab (R131)", "สถาปัตยกรรม 3 ภาษา: Kotlin Jetpack Compose + C++26 Oboe + Rust 64-bit DSP", tokens, panelAlpha) {
-                        Text(
-                            "• Dual-Deck Seamless Audio Ring Buffer + C++26 SeqLock\n• 64-bit Floating-Point Precision across 32-band PEQ, 4-band DynEQ, 4-Stem Matrix, 8-Ch FDN Hall, BS2B Crossfeed, BS.1770-4 LUFS & 4x Oversampled Lookahead Limiter\n• Local Storage: Custom Preset JSON & EqualizerAPO AutoEQ Import/Export",
-                            color = tokens.textSecondary,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp
-                        )
+                SettingsSubPage.ABOUT -> {
+                    item {
+                        ProCard("AURA OS // HANAC-X", "สถาปัตยกรรม 3 ภาษา: Kotlin Jetpack Compose + C++26 Oboe + Rust 64-bit DSP", tokens, panelAlpha) {
+                            listOf(
+                                "System Core" to "AURA OS // HANAC-X",
+                                "Input Pipeline" to "PCM → Float32 Stereo → Ring → Rust DSP",
+                                "Advanced Chain" to "Mud Cut + PEQ 32 + Dynamic EQ + De-esser",
+                                "Room Reverb Model" to "8-ch Hadamard FDN + IR convolver",
+                                "Parallel Observer" to "8-Metric Telemetry (Non-PCM)"
+                            ).forEach { (k, v) ->
+                                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(k, color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                    Text(v, color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.weight(1f).padding(start = 12.dp))
+                                }
+                            }
+                            Button(
+                                onClick = onOpenAutoEq,
+                                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = tokens.accentFg),
+                                shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()
+                            ) { Text("AutoEQ / JSON Config", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                            var confirmClear by remember { mutableStateOf(false) }
+                            Button(
+                                onClick = { if (confirmClear) { onClearImages(); confirmClear = false } else confirmClear = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = tokens.elevated, contentColor = Color(0xFFF87171)),
+                                shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()
+                            ) { Text(if (confirmClear) "แตะอีกครั้งเพื่อยืนยันการล้างรูป" else "ล้างรูปภาพที่อัปโหลดทั้งหมด", fontSize = 12.sp, fontWeight = FontWeight.Medium) }
+                        }
                     }
                 }
             }
@@ -1182,5 +1249,44 @@ fun NowPlayingDrawer(
                 Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = tokens.accentFg, modifier = Modifier.size(34.dp))
             }
         }
+    }
+}
+
+
+enum class MatrixStatus(val label: String, val desc: String) {
+    CONNECTED("เชื่อมต่อแล้ว", "ควบคุมและประมวลผลใน Rust DSP จริง"),
+    WIRED("มีโครงสร้าง", "มีโมดูลใน DSP แล้ว ควรตรวจการตอบสนองบนเครื่องจริง"),
+    UNVERIFIED("ต้องยืนยัน", "ยังไม่มีผลทดสอบบนฮาร์ดแวร์จริง"),
+    CONCEPT("แนวคิด", "ยังเป็นแนวคิดหรือ UI อย่างเดียว ยังไม่มี DSP รองรับ")
+}
+data class MatrixItem(val group: String, val name: String, val status: MatrixStatus, val hook: String)
+
+/** Same 17 rows as the web build, with the hooks and statuses of the real Android engine. */
+val MATRIX_ITEMS = listOf(
+    MatrixItem("Tone & EQ", "Bass Gain & Bass Frequency (40–250 Hz)", MatrixStatus.CONNECTED, "Rust biquad low-shelf (64-bit TDF-II)"),
+    MatrixItem("Tone & EQ", "Mid (1 kHz) & Treble (10 kHz)", MatrixStatus.CONNECTED, "Rust biquad peaking + high-shelf"),
+    MatrixItem("Tone & EQ", "Mud Cut (280 Hz, 0–6 dB)", MatrixStatus.CONNECTED, "Rust biquad peaking cut"),
+    MatrixItem("Tone & EQ", "True PEQ up to 32 points / 1/3-octave 31 band", MatrixStatus.CONNECTED, "Rust 32 × biquad with glide + AutoEQ"),
+    MatrixItem("Vocal & Clarity", "Vocal Clarity (2.8 kHz Presence)", MatrixStatus.CONNECTED, "Rust biquad peaking"),
+    MatrixItem("Vocal & Clarity", "De-esser & De-esser Depth (0–8 dB)", MatrixStatus.CONNECTED, "Rust 6.5 kHz dynamic attenuation"),
+    MatrixItem("Vocal & Clarity", "Sibilance Guard & Transient Preservation", MatrixStatus.CONCEPT, "UI setting only (as on the web) — not sent to DSP"),
+    MatrixItem("Bass & Dynamics", "Bass Enhancement & Monitor Gain", MatrixStatus.CONNECTED, "Rust harmonic sub generator + output gain"),
+    MatrixItem("Bass & Dynamics", "Loudness Match (Auto-Gain Compensation)", MatrixStatus.CONNECTED, "Rust inverse-EQ energy compensation"),
+    MatrixItem("Bass & Dynamics", "Lookahead True-Peak Limiter & Fault Auto-Bypass", MatrixStatus.CONNECTED, "Rust 4× TP limiter + FTZ guard + rearm"),
+    MatrixItem("Spatial & Room", "Stereo Width (0–200% Mid/Side)", MatrixStatus.CONNECTED, "Rust M/S matrix"),
+    MatrixItem("Spatial & Room", "Room Mix, Early/Late Reflections, Size & Damping", MatrixStatus.CONNECTED, "Rust 8-ch Hadamard FDN"),
+    MatrixItem("Spatial & Room", "Impulse-Response Convolver (WAV)", MatrixStatus.WIRED, "Rust partitioned FFT convolver, 4 s cap"),
+    MatrixItem("Spatial & Room", "Stage & Depth Positioning", MatrixStatus.UNVERIFIED, "Haas cross-delay + pre-delay offset"),
+    MatrixItem("Spatial & Room", "Spatial Height Elevation", MatrixStatus.UNVERIFIED, "Spectral height cue (no HRTF)"),
+    MatrixItem("Neural Observer", "8-Metric Parallel Telemetry & Best Sound Master", MatrixStatus.CONNECTED, "Live spectrum / telemetry sidechain (non-PCM)"),
+    MatrixItem("Neural Observer", "Neural Insight Hints (permission gated)", MatrixStatus.WIRED, "Advisory engine from the real 64-band RTA"),
+    MatrixItem("Radio Module", "Global Radio Browser API & Direct Stream DSP", MatrixStatus.CONNECTED, "Radio tab + MediaCodec → Rust DSP")
+)
+
+@Composable
+fun MatrixBadge(st: MatrixStatus, tokens: AuraThemeTokens) {
+    val c = when (st) { MatrixStatus.CONNECTED -> Color(0xFF34D399); MatrixStatus.WIRED -> tokens.accent; MatrixStatus.UNVERIFIED -> Color(0xFFFBBF24); MatrixStatus.CONCEPT -> tokens.textMuted }
+    Box(Modifier.clip(RoundedCornerShape(7.dp)).background(c.copy(alpha = 0.16f)).border(1.dp, c.copy(alpha = 0.5f), RoundedCornerShape(7.dp)).padding(horizontal = 8.dp, vertical = 4.dp)) {
+        Text(st.label, color = c, fontSize = 10.sp, fontWeight = FontWeight.Bold)
     }
 }

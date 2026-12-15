@@ -390,6 +390,72 @@ class AuraTrackStreamer(private val context: Context) {
         NativeAudioBridge.clearDeck(0)
         isPaused = false
     }
+
+    /** Built-in measurement sources (like the web build's Pink Noise / Sine Sweep): 1 = pink noise, 2 = log sine sweep, 3 = 1 kHz tone. */
+    fun playTestSignal(kind: Int, sampleRate: Int, deck: Int = 0) {
+        NativeAudioBridge.setCaptureMode(false)
+        val prev = decodeJob
+        prev?.cancel()
+        val myGen = ++generation
+        isPaused = false
+        val sr = sampleRate.coerceIn(8000, 192000)
+        sourceInfo = when (kind) { 1 -> "test · pink noise · $sr Hz"; 2 -> "test · log sweep 20 Hz–20 kHz · $sr Hz"; else -> "test · 1 kHz sine · $sr Hz" }
+        decodeJob = scope.launch {
+            prev?.join()
+            if (myGen != generation) return@launch
+            NativeAudioBridge.clearDeck(deck)
+            NativeAudioBridge.setActiveDeck(deck, 0)
+            val block = 2048
+            val buf = FloatArray(block * 2)
+            var b0L = 0f; var b1L = 0f; var b2L = 0f; var b3L = 0f; var b4L = 0f; var b5L = 0f; var b6L = 0f
+            var b0R = 0f; var b1R = 0f; var b2R = 0f; var b3R = 0f; var b4R = 0f; var b5R = 0f; var b6R = 0f
+            val rnd = java.util.Random(0x51D3)
+            var n = 0L
+            val sweepSec = 12.0; val gapSec = 1.5
+            val loopLen = ((sweepSec + gapSec) * sr).toLong()
+            var phase = 0.0
+            while (isActive) {
+                for (i in 0 until block) {
+                    var l = 0f; var r = 0f
+                    when (kind) {
+                        1 -> { // Paul Kellet pink filter, independent channels, about -18 dBFS RMS
+                            val wl = rnd.nextFloat() * 2f - 1f; val wr = rnd.nextFloat() * 2f - 1f
+                            b0L = 0.99886f * b0L + wl * 0.0555179f; b1L = 0.99332f * b1L + wl * 0.0750759f; b2L = 0.96900f * b2L + wl * 0.1538520f
+                            b3L = 0.86650f * b3L + wl * 0.3104856f; b4L = 0.55000f * b4L + wl * 0.5329522f; b5L = -0.7616f * b5L - wl * 0.0168980f
+                            l = (b0L + b1L + b2L + b3L + b4L + b5L + b6L + wl * 0.5362f) * 0.05f; b6L = wl * 0.115926f
+                            b0R = 0.99886f * b0R + wr * 0.0555179f; b1R = 0.99332f * b1R + wr * 0.0750759f; b2R = 0.96900f * b2R + wr * 0.1538520f
+                            b3R = 0.86650f * b3R + wr * 0.3104856f; b4R = 0.55000f * b4R + wr * 0.5329522f; b5R = -0.7616f * b5R - wr * 0.0168980f
+                            r = (b0R + b1R + b2R + b3R + b4R + b5R + b6R + wr * 0.5362f) * 0.05f; b6R = wr * 0.115926f
+                        }
+                        2 -> {
+                            val t = (n % loopLen).toDouble() / sr
+                            if (t < sweepSec) {
+                                val f0 = 20.0; val f1 = 20000.0; val k = Math.log(f1 / f0)
+                                // phase of an exponential sweep: 2*pi*f0*T/k * (e^(t k / T) - 1)
+                                phase = 2.0 * Math.PI * f0 * sweepSec / k * (Math.exp(t * k / sweepSec) - 1.0)
+                                val fade = minOf(1.0, minOf(t / 0.05, (sweepSec - t) / 0.05)).toFloat()
+                                l = (Math.sin(phase) * 0.25 * fade).toFloat(); r = l
+                            }
+                        }
+                        else -> {
+                            phase += 2.0 * Math.PI * 1000.0 / sr
+                            if (phase > 2.0 * Math.PI) phase -= 2.0 * Math.PI
+                            l = (Math.sin(phase) * 0.1).toFloat(); r = l   // -20 dBFS
+                        }
+                    }
+                    buf[i * 2] = l; buf[i * 2 + 1] = r
+                    n++
+                }
+                var off = 0
+                while (off < block && isActive) {
+                    val want = block - off
+                    val pushed = NativeAudioBridge.pushPcmDeck(deck, buf, off, want, sr)
+                    if (pushed > 0) off += pushed
+                    if (pushed < want) delay(6)   // ring is full: the engine is playing it out
+                }
+            }
+        }
+    }
 }
 
 class AuraAppCaptureSession {
