@@ -365,13 +365,13 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                 val miniTitle = when {
                                     captureActive && captureMode == ExternalCaptureMode.APP_AUDIO -> "Live App Capture → HANAC-X DSP"
                                     captureActive -> "External Mic / Line-In → HANAC-X DSP"
-                                    activeRadio != null -> activeRadio!!.name
+                                    activeRadio != null -> activeRadio?.name ?: ""
                                     else -> tracks.getOrNull(activeIdx)?.title ?: "HANAC-X DSP"
                                 }
                                 val miniSub = when {
                                     captureActive && captureMode == ExternalCaptureMode.APP_AUDIO -> "MediaProjection ${routeInfo.sampleRateHz / 1000}kHz • Self-Exclude ON"
                                     captureActive -> "Low-Latency Mic ${routeInfo.sampleRateHz / 1000}kHz • 64-bit DSP"
-                                    activeRadio != null -> "LIVE RADIO • ${activeRadio!!.codec} ${activeRadio!!.bitrate}k"
+                                    activeRadio != null -> "LIVE RADIO • ${activeRadio?.codec ?: ""} ${activeRadio?.bitrate ?: 0}k"
                                     else -> "${tracks.getOrNull(activeIdx)?.format ?: "PCM"} • ${routeInfo.routeKind} ${routeInfo.sampleRateHz / 1000}kHz"
                                 }
                                 AuraMiniPlayer(

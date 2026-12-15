@@ -1191,7 +1191,7 @@ mod tests {
 
     #[test]
     fn mag_db_matches_measured_response() {
-        for (t, fc, g, q) in [(0u32, 1000.0, 9.0, 3.8), (0, 6500.0, -7.0, 1.4), (1, 120.0, 5.0, 0.7071), (2, 9000.0, 4.0, 0.7071), (3, 8000.0, 0.0, 0.7071), (4, 80.0, 0.0, 0.7071)] {
+        for (t, fc, g, q) in [(0u32, 1000.0, 9.0, 3.8), (0, 6500.0, -7.0, 1.4), (1, 120.0, 5.0, std::f64::consts::FRAC_1_SQRT_2), (2, 9000.0, 4.0, std::f64::consts::FRAC_1_SQRT_2), (3, 8000.0, 0.0, std::f64::consts::FRAC_1_SQRT_2), (4, 80.0, 0.0, std::f64::consts::FRAC_1_SQRT_2)] {
             let mut b = Biquad64::default();
             b.set(t, fc, g, q, FS);
             for f in [60.0, 250.0, 1000.0, 3000.0, 7000.0, 15000.0] {
@@ -1222,9 +1222,9 @@ mod tests {
 
     #[test]
     fn stereo_k_weighting_channels_are_independent() {
-        let mut a = Biquad64::default(); a.set(2, 1681.0, 4.0, 0.7071, FS);
+        let mut a = Biquad64::default(); a.set(2, 1681.0, 4.0, std::f64::consts::FRAC_1_SQRT_2, FS);
         let mut b = a;
-        let mut m = Biquad64::default(); m.set(2, 1681.0, 4.0, 0.7071, FS);
+        let mut m = Biquad64::default(); m.set(2, 1681.0, 4.0, std::f64::consts::FRAC_1_SQRT_2, FS);
         for i in 0..2000 {
             let x = (i as f64 * 0.05).sin();
             let (yl, yr) = a.process(x, 0.0);

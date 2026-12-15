@@ -129,7 +129,7 @@ impl IrKernel {
         }
         let len = ch[0].len().max(ch[1].len());
         if len == 0 { return None; }
-        let parts = (len + B - 1) / B;
+        let parts = len.div_ceil(B);
         let fft = Fft::new();
         let mut h: [Vec<f32>; 2] = [vec![0.0; parts * 2 * K], vec![0.0; parts * 2 * K]];
         let mut re = [0.0f32; N];
