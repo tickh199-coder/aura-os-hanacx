@@ -66,6 +66,8 @@ object NowPlayingLook {
     var coverInt by mutableIntStateOf(85)         // 20..100
     var coverBlur by mutableIntStateOf(14)        // 0..50
     var lyricsOn by mutableStateOf(true)
+    var vuOn by mutableStateOf(true)
+    var lufsOn by mutableStateOf(true)
 
     fun load(ctx: Context) {
         val p = ctx.getSharedPreferences(P, Context.MODE_PRIVATE)
@@ -78,13 +80,15 @@ object NowPlayingLook {
         coverInt = p.getInt("ci", 85).coerceIn(20, 100)
         coverBlur = p.getInt("cl", 14).coerceIn(0, 50)
         lyricsOn = p.getBoolean("ly", true)
+        vuOn = p.getBoolean("vu", true)
+        lufsOn = p.getBoolean("lu", true)
     }
 
     fun save(ctx: Context) {
         ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit()
             .putInt("lg", lyricsGlass).putInt("op", npOpacity).putBoolean("cb", clearBehind)
             .putBoolean("ao", ambientOn).putInt("am", ambient).putBoolean("cv", coverBg)
-            .putInt("ci", coverInt).putInt("cl", coverBlur).putBoolean("ly", lyricsOn).apply()
+            .putInt("ci", coverInt).putInt("cl", coverBlur).putBoolean("ly", lyricsOn).putBoolean("vu", vuOn).putBoolean("lu", lufsOn).apply()
     }
 
     fun reset(ctx: Context) {
@@ -133,6 +137,7 @@ fun NowPlayingScreen(
     subtitle: String,
     track: LocalTrack?,
     isRadio: Boolean,
+    radioIcon: String?,
     isPlaying: Boolean,
     playToken: Int,
     durationMs: Long,
@@ -166,7 +171,8 @@ fun NowPlayingScreen(
     // ---- art ----
     val artUri = TrackArt.current
     LaunchedEffect(artUri) { if (artUri != null) TrackArt.ensure(ctx, artUri) }
-    val art = TrackArt.get(artUri) ?: AuraImages.get(AuraImageKind.COVER)
+    val radioLogo = rememberRadioLogo(if (isRadio) radioIcon else null)
+    val art = if (isRadio) null else (TrackArt.get(artUri) ?: AuraImages.get(AuraImageKind.COVER))
 
     // ---- lyrics ----
     val key = track?.uri?.toString().orEmpty()
@@ -224,7 +230,7 @@ fun NowPlayingScreen(
             // top bar
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.Rounded.KeyboardArrowDown, null, tint = tokens.textPrimary) }
-                Text(
+                if (look.lufsOn) Text(
                     "S: ${if (telemetry.lufsS > -100f) "%.1f".format(telemetry.lufsS) else "−∞"} LUFS • TP ${"%.1f".format(telemetry.truePeakDb)} dB",
                     color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 11.sp, maxLines = 1
                 )
@@ -252,8 +258,9 @@ fun NowPlayingScreen(
                         Box(Modifier.size(170.dp).clip(CircleShape).border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape))
                         Box(Modifier.size(136.dp).clip(CircleShape).border(1.dp, Color.White.copy(alpha = 0.07f), CircleShape))
                         Box(Modifier.size(100.dp).clip(CircleShape).border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape))
-                        Box(Modifier.size(68.dp).clip(CircleShape).background(tokens.accent), contentAlignment = Alignment.Center) {
-                            Box(Modifier.size(16.dp).clip(CircleShape).background(tokens.chassis))
+                        Box(Modifier.size(if (radioLogo != null) 92.dp else 68.dp).clip(CircleShape).background(tokens.accent), contentAlignment = Alignment.Center) {
+                            if (radioLogo != null) androidx.compose.foundation.Image(radioLogo, null, Modifier.fillMaxSize().background(Color.White), contentScale = ContentScale.Fit)
+                            else Box(Modifier.size(16.dp).clip(CircleShape).background(tokens.chassis))
                         }
                     }
                 }
@@ -339,8 +346,10 @@ fun NowPlayingScreen(
                 if (sleepMin > 0) Text("ปิดเพลงใน $sleepMin นาที", color = tokens.accent, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
 
                 Spacer(Modifier.height(12.dp))
-                DualNeedleVuMeter(telemetry.lDb, telemetry.rDb, telemetry.corr, tokens)
-                Spacer(Modifier.height(10.dp))
+                if (look.vuOn) {
+                    DualNeedleVuMeter(telemetry.lDb, telemetry.rDb, telemetry.corr, tokens)
+                    Spacer(Modifier.height(10.dp))
+                }
                 Box(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
                         .background(if (abHolding) Color(0xFFF59E0B) else tokens.elevated)
@@ -435,6 +444,10 @@ fun NowPlayingScreen(
                     slide("เบลอ", look.coverBlur, 0, 50, "px") { look.coverBlur = it }
                 }
                 item(Icons.Rounded.RestartAlt, "รีเซ็ตค่าความโปร่งใส") { look.reset(ctx) }
+
+                head("หน้าจอแสดงผล")
+                toggle("มิเตอร์ VU ซ้าย/ขวา", look.vuOn) { look.vuOn = it }
+                toggle("ค่า LUFS / True Peak ด้านบน", look.lufsOn) { look.lufsOn = it }
 
                 head("อื่น ๆ")
                 item(Icons.Rounded.Bedtime, "ตั้งเวลาปิด: ${if (sleepMin == 0) "OFF" else "$sleepMin นาที"}") { onSleep() }

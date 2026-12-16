@@ -80,24 +80,52 @@ private suspend fun search(country: String, tag: String, query: String): List<We
 }
 
 private val logos = LruCache<String, ImageBitmap>(80)
+private val logoMiss = HashSet<String>()
+
+private fun logoCandidates(url: String): List<String> {
+    val u = url.trim()
+    val out = ArrayList<String>()
+    if (u.startsWith("http")) { out += u.replaceFirst("http://", "https://"); if (u.startsWith("http://")) out += u }
+    return out
+}
+
+private fun decodeLogo(b: ByteArray): ImageBitmap? {
+    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(b, 0, b.size, o)
+    if (o.outWidth <= 0) return null
+    o.inSampleSize = maxOf(1, maxOf(o.outWidth, o.outHeight) / 256); o.inJustDecodeBounds = false
+    return BitmapFactory.decodeByteArray(b, 0, b.size, o)?.asImageBitmap()
+}
+
+/** Station logo (favicon) with https upgrade, shared by the radio list and the Now Playing page. */
+@Composable
+fun rememberRadioLogo(url: String?): ImageBitmap? {
+    val key = url?.trim().orEmpty()
+    val bmp by produceState(logos.get(key.ifBlank { "-" }), key) {
+        if (key.isBlank()) { value = null; return@produceState }
+        value = logos.get(key) ?: withContext(Dispatchers.IO) {
+            if (synchronized(logoMiss) { key in logoMiss }) return@withContext null
+            var r: ImageBitmap? = null
+            for (c in logoCandidates(key)) {
+                r = runCatching { decodeLogo(download(c, 800_000)) }.getOrNull()
+                if (r != null) break
+            }
+            if (r != null) logos.put(key, r) else synchronized(logoMiss) { logoMiss += key }
+            r
+        }
+    }
+    return bmp
+}
 
 @Composable
 private fun Logo(url: String, tokens: AuraThemeTokens, playing: Boolean) {
-    val bmp by produceState(logos.get(url.ifBlank { "-" }), url) {
-        value = logos.get(url.ifBlank { "-" }) ?: withContext(Dispatchers.IO) {
-            runCatching {
-                val b = download(url, 600_000)
-                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(b, 0, b.size, o)
-                o.inSampleSize = maxOf(1, maxOf(o.outWidth, o.outHeight) / 128); o.inJustDecodeBounds = false
-                BitmapFactory.decodeByteArray(b, 0, b.size, o)!!.asImageBitmap().also { logos.put(url, it) }
-            }.getOrNull()
-        }
-    }
+    val b = rememberRadioLogo(url)
     Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(tokens.elevated), contentAlignment = Alignment.Center) {
-        val b = bmp
-        if (b != null && !playing) Image(b, null, Modifier.fillMaxSize())
+        if (b != null) Image(b, null, Modifier.fillMaxSize())
         else Icon(if (playing) Icons.Rounded.GraphicEq else Icons.Rounded.Radio, null, tint = tokens.accent)
+        if (b != null && playing) Box(Modifier.align(Alignment.BottomEnd).padding(2.dp).size(14.dp).clip(CircleShape).background(tokens.accent), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.GraphicEq, null, tint = tokens.accentFg, modifier = Modifier.size(10.dp))
+        }
     }
 }
 

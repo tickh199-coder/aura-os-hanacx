@@ -618,6 +618,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                             ?: "${tracks.getOrNull(activeIdx)?.format ?: "READY"} • ${routeInfo.routeKind} ${"%.1f".format(routeInfo.latencyMs)}ms",
                         track = tracks.getOrNull(activeIdx).takeIf { activeRadio == null && !captureActive },
                         isRadio = activeRadio != null || captureActive || activeIdx < 0,
+                        radioIcon = activeRadio?.icon,
                         isPlaying = isPlaying,
                         playToken = playToken,
                         durationMs = streamer.durationMs,

@@ -280,14 +280,14 @@ fun InteractivePeqCanvas(
                 area.cubicTo(c1x, c1y, c2x, c2y, sx[i + 1], sy[i + 1]); top.cubicTo(c1x, c1y, c2x, c2y, sx[i + 1], sy[i + 1])
             }
             area.lineTo(size.width, size.height); area.close()
-            drawPath(area, Brush.verticalGradient(listOf(tokens.accent.copy(alpha = 0.20f), tokens.accent.copy(alpha = 0.015f))))
-            drawPath(top, tokens.accent.copy(alpha = 0.50f), style = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round))
+            drawPath(area, Brush.verticalGradient(listOf(tokens.accent.copy(alpha = 0.95f), tokens.accent.copy(alpha = 0.62f))))
+            drawPath(top, tokens.accent.copy(alpha = 0.95f), style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round))
             val peakTrace = Path()
             for (i in 0 until count) {
                 val py = size.height - peakHold[i] * size.height * 0.80f
                 if (i == 0) peakTrace.moveTo(sx[i], py) else peakTrace.lineTo(sx[i], py)
             }
-            drawPath(peakTrace, Color.White.copy(alpha = 0.32f), style = Stroke(width = 0.9.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 5f))))
+            drawPath(peakTrace, tokens.accent.copy(alpha = 0.85f), style = Stroke(width = 0.9.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 5f))))
         }
 
         listOf(0.12f, 0.31f, 0.5f, 0.69f, 0.88f).forEachIndexed { idx, ry ->
@@ -323,11 +323,10 @@ fun InteractivePeqCanvas(
             bp.lineTo(size.width, midY); bp.close()
             drawPath(bp, tokens.accent.copy(alpha = 0.14f))
         }
-        // EQ fill: boosts glow upward from the 0 dB line, cuts shade downward (clipped so the two never merge into a white slab)
-        clipRect(0f, 0f, size.width, midY) { drawPath(fillPath, Brush.verticalGradient(listOf(tokens.accent.copy(alpha = 0.22f), Color.Transparent), startY = 0f, endY = midY)) }
-        clipRect(0f, midY, size.width, size.height) { drawPath(fillPath, Brush.verticalGradient(listOf(Color.Transparent, Color(0xFF38BDF8).copy(alpha = 0.16f)), startY = midY, endY = size.height)) }
-        drawPath(path, tokens.accent.copy(alpha = 0.22f), style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round))
-        drawPath(path, tokens.accent, style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round))
+        // EQ curve: solid accent mass from the 0 dB line (like the web), with a soft glow and a bright rim.
+        drawPath(fillPath, tokens.accent.copy(alpha = 0.80f))
+        drawPath(path, tokens.accent.copy(alpha = 0.35f), style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round))
+        drawPath(path, androidx.compose.ui.graphics.lerp(tokens.accent, Color.White, 0.35f), style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round))
 
         bands.forEachIndexed { i, b ->
             val nx = ((ln(b.fc.coerceIn(20f, 20000f)) - logMin) / (logMax - logMin)) * size.width
@@ -337,8 +336,9 @@ fun InteractivePeqCanvas(
                 drawCircle(tokens.accent.copy(alpha = 0.26f), radius = 15.dp.toPx(), center = Offset(nx, ny))
             }
             val rNode = if (isSel) 7.5.dp.toPx() else 5.dp.toPx()
-            drawCircle(if (b.enabled) tokens.accent else tokens.textMuted, radius = rNode, center = Offset(nx, ny))
-            drawCircle(if (isSel) Color.White else Color.Black.copy(alpha = 0.75f), radius = rNode, center = Offset(nx, ny), style = Stroke(1.6.dp.toPx()))
+            drawCircle(Color.Black.copy(alpha = 0.55f), radius = rNode, center = Offset(nx, ny))
+            drawCircle(if (isSel) Color.White else if (b.enabled) tokens.accent else tokens.textMuted, radius = rNode, center = Offset(nx, ny), style = Stroke(2.dp.toPx()))
+            drawContext.canvas.nativeCanvas.drawText((i + 1).toString(), nx - 6f, ny - rNode - 6f, textPaint)
         }
     }
 }
