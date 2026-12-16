@@ -511,6 +511,21 @@ fun ProGainReductionBar(
     }
 }
 
+/** Big orange pill switch used on the web (accent track, white thumb). */
+@Composable
+fun AuraPillSwitch(checked: Boolean, tokens: AuraThemeTokens, onChange: (Boolean) -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    val x by animateDpAsState(if (checked) 26.dp else 2.dp, spring(stiffness = Spring.StiffnessMedium), label = "pill")
+    val track by animateColorAsState(if (checked) tokens.accent else tokens.strong, label = "pillc")
+    Box(
+        Modifier.width(56.dp).height(32.dp).clip(CircleShape).background(track)
+            .border(1.dp, if (checked) tokens.accent else tokens.hairline, CircleShape)
+            .clickable { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onChange(!checked) }
+    ) {
+        Box(Modifier.offset(x, 2.dp).size(28.dp).clip(CircleShape).background(Color.White))
+    }
+}
+
 @Composable
 fun AuraRotaryKnob(
     label: String, value: Float, min: Float, max: Float, def: Float, unit: String,
@@ -522,21 +537,24 @@ fun AuraRotaryKnob(
     val norm by animateFloatAsState(normTarget, spring(stiffness = Spring.StiffnessMedium), label = "knob")
     val zeroNorm = if (min < 0f && max > 0f) -min / (max - min) else 0f
     val active = abs(value - def) > 0.05f
+    val isDb = unit.contains("dB")
+    val numText = (if (isDb) "%+.1f".format(value) else value.roundToInt().toString())
+    val shape = RoundedCornerShape(24.dp)
 
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(tokens.surface.copy(alpha = 0.92f))
-            .background(Brush.verticalGradient(listOf(tokens.textPrimary.copy(alpha = 0.05f), Color.Transparent)))
-            .border(1.dp, if (active) tokens.accent.copy(alpha = 0.45f) else tokens.hairline, RoundedCornerShape(16.dp))
-            .padding(horizontal = 6.dp, vertical = 10.dp),
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(tokens.surface.copy(alpha = 0.78f), tokens.elevated.copy(alpha = 0.62f))))
+            .border(1.dp, if (active) tokens.accent.copy(alpha = 0.40f) else tokens.hairline, shape)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(label, color = tokens.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        Spacer(Modifier.height(4.dp))
+        Text(label, color = tokens.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(6.dp))
         Canvas(
             modifier = Modifier
-                .size(68.dp)
+                .size(112.dp)
                 .pointerInput(def) {
                     detectTapGestures(onDoubleTap = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -560,48 +578,41 @@ fun AuraRotaryKnob(
         ) {
             val start = 135f
             val sweep = 270f
-            val outerR = size.minDimension * 0.46f
-            // 27 hardware ticks matching R51/R52 Preview bezel
-            for (i in 0..26) {
-                val frac = i / 26f
-                val tDeg = start + frac * sweep
-                val tRad = Math.toRadians(tDeg.toDouble())
-                val lit = (frac >= min(zeroNorm, norm) && frac <= max(zeroNorm, norm))
-                val inner = outerR * (if (i % 13 == 0) 0.80f else 0.88f)
-                drawLine(
-                    color = if (lit) tokens.accent else tokens.textMuted.copy(alpha = 0.4f),
-                    start = center + Offset(cos(tRad).toFloat() * inner, sin(tRad).toFloat() * inner),
-                    end = center + Offset(cos(tRad).toFloat() * outerR, sin(tRad).toFloat() * outerR),
-                    strokeWidth = if (i % 13 == 0) 1.5.dp.toPx() else 1.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
+            val c = center
+            val trackR = size.minDimension * 0.44f
+            val sw = 5.dp.toPx()
+            val tl = Offset(c.x - trackR, c.y - trackR)
+            val sz = Size(trackR * 2f, trackR * 2f)
+            // 11 fine ticks just outside the track
+            for (i in 0..10) {
+                val a = Math.toRadians((start + sweep * i / 10f).toDouble())
+                val d = Offset(cos(a).toFloat(), sin(a).toFloat())
+                drawLine(tokens.textMuted.copy(alpha = 0.45f), c + d * (trackR + sw * 1.3f), c + d * (trackR + sw * (if (i % 5 == 0) 2.8f else 2.1f)), 1.3.dp.toPx(), StrokeCap.Round)
             }
-
-            drawArc(tokens.hairline, start, sweep, false, style = Stroke(3.2.dp.toPx(), cap = StrokeCap.Round))
+            drawArc(tokens.strong.copy(alpha = 0.55f), start, sweep, false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round))
             val a0 = start + zeroNorm * sweep
             val a1 = start + norm * sweep
-            drawArc(tokens.accent, min(a0, a1), abs(a1 - a0), false, style = Stroke(3.2.dp.toPx(), cap = StrokeCap.Round))
-
-            val r = size.minDimension * 0.30f
-            drawCircle(
-                Brush.verticalGradient(listOf(tokens.elevated, tokens.canvasBg)),
-                radius = r
-            )
-            drawCircle(if (active) tokens.accent.copy(alpha = 0.55f) else tokens.strong, radius = r, style = Stroke(1.1.dp.toPx()))
+            val span = abs(a1 - a0)
+            if (span > 0.6f) {
+                drawArc(tokens.accent.copy(alpha = 0.28f), min(a0, a1), span, false, tl, sz, style = Stroke(sw * 2.2f, cap = StrokeCap.Round))
+                drawArc(tokens.accent, min(a0, a1), span, false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round))
+            }
+            // machined cap: dark dome, concentric grooves, bright rim
+            val r = size.minDimension * 0.31f
+            drawCircle(Color.Black.copy(alpha = 0.30f), r + 3.dp.toPx(), c + Offset(0f, 3.dp.toPx()))
+            drawCircle(Brush.radialGradient(listOf(Color(0xFF3A3A40), Color(0xFF101014)), c - Offset(r * 0.3f, r * 0.4f), r * 1.7f), r, c)
+            for (g in 1..6) drawCircle(Color.White.copy(alpha = if (g % 2 == 0) 0.05f else 0.025f), r * g / 6.5f, c, style = Stroke(0.8.dp.toPx()))
+            drawCircle(if (active) tokens.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.16f), r, c, style = Stroke(1.2.dp.toPx()))
             val rad = Math.toRadians(a1.toDouble())
-            drawLine(
-                tokens.accent,
-                center + Offset(cos(rad).toFloat() * r * 0.42f, sin(rad).toFloat() * r * 0.42f),
-                center + Offset(cos(rad).toFloat() * r * 0.86f, sin(rad).toFloat() * r * 0.86f),
-                strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round
-            )
+            val dir = Offset(cos(rad).toFloat(), sin(rad).toFloat())
+            drawLine(tokens.accent, c + dir * (r * 0.50f), c + dir * (r * 0.88f), 3.6.dp.toPx(), StrokeCap.Round)
         }
-        Text(
-            "${if (value > 0f && min < 0f) "+" else ""}$value$unit",
-            color = if (active) tokens.accent else tokens.textPrimary,
-            fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, fontWeight = FontWeight.Bold
-        )
-        Text(sub, color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, maxLines = 1)
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(numText, color = tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(unit.trim(), color = tokens.accent.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(start = 3.dp, bottom = 4.dp))
+        }
+        Text(sub, color = tokens.textSecondary, fontSize = 14.sp, maxLines = 1)
     }
 }
 

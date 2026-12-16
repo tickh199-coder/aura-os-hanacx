@@ -181,7 +181,9 @@ fun SoundLabScreen(
                                 onToggleClearFx = onToggleClearFxOnPreset,
                                 onOpenSavePreset = onOpenSavePreset,
                                 onDeleteUserPreset = onDeleteUserPreset,
-                                onOpenAutoEq = onOpenAutoEq
+                                onOpenAutoEq = onOpenAutoEq,
+                                abLoudnessMatch = abLoudnessMatch,
+                                abDeltaDb = telemetry.abLoudnessDeltaDb
                             )
 
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -515,7 +517,9 @@ private fun PresetBrowserCard(
     onToggleClearFx: (Boolean) -> Unit,
     onOpenSavePreset: () -> Unit,
     onDeleteUserPreset: (String) -> Unit,
-    onOpenAutoEq: () -> Unit
+    onOpenAutoEq: () -> Unit,
+    abLoudnessMatch: Boolean,
+    abDeltaDb: Float
 ) {
     val cats = listOf("all" to "ทั้งหมด", "user" to "ที่บันทึก", "ref" to "Reference", "vocal" to "Vocal", "genre" to "Genre", "spatial" to "Spatial", "util" to "Utility", "lab" to "Lab")
     val allList = userPresets + AuraPresets.ALL
@@ -524,56 +528,76 @@ private fun PresetBrowserCard(
         (selectedCat == "all" || it.cat == selectedCat) && (it.name.contains(search, true) || it.badge.contains(search, true) || it.desc.contains(search, true))
     }
 
-    AuraGlassCard(tokens = tokens, alpha = alpha, paddingValues = PaddingValues(14.dp)) {
+    AuraGlassCard(tokens = tokens, alpha = alpha, paddingValues = PaddingValues(16.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
-                AuraSectionTitle("Preset Manager", "ใช้งานอยู่: $activePreset", tokens)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Presets", color = tokens.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
-                    Modifier.clip(RoundedCornerShape(8.dp)).background(tokens.elevated).border(1.dp, tokens.hairline, RoundedCornerShape(8.dp))
-                        .clickable { onOpenAutoEq() }.padding(horizontal = 9.dp, vertical = 6.dp)
-                ) { Text("AutoEQ", color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                    Modifier.clip(RoundedCornerShape(12.dp)).background(tokens.elevated.copy(alpha = 0.6f)).border(1.dp, tokens.strong, RoundedCornerShape(12.dp))
+                        .clickable { onOpenAutoEq() }.padding(horizontal = 11.dp, vertical = 9.dp)
+                ) { Text("AutoEQ", color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                 Box(
-                    Modifier.clip(RoundedCornerShape(8.dp)).background(tokens.accent)
-                        .clickable { onOpenSavePreset() }.padding(horizontal = 10.dp, vertical = 6.dp)
-                ) { Text("+ Save", color = tokens.accentFg, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                    Modifier.clip(RoundedCornerShape(12.dp)).background(tokens.elevated.copy(alpha = 0.6f)).border(1.dp, tokens.strong, RoundedCornerShape(12.dp))
+                        .clickable { onOpenSavePreset() }.padding(horizontal = 12.dp, vertical = 9.dp)
+                ) { Text("+  บันทึกค่าปัจจุบัน", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
             }
         }
 
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
-                .background(tokens.elevated).border(1.dp, tokens.hairline, RoundedCornerShape(11.dp))
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                .background(tokens.elevated.copy(alpha = 0.45f)).border(1.dp, tokens.strong, RoundedCornerShape(18.dp))
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                Text("ล้างเอฟเฟกต์อื่นก่อนใช้ Preset", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text("เปิดไว้เพื่อให้เสียงตรงตาม Preset ที่เลือก 100%", color = tokens.textSecondary, fontSize = 10.sp)
+            Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("ล้างเอฟเฟกต์อื่นก่อนใช้ Preset", color = tokens.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("เปิด: ปิด Exciter, Glue, 3-Band, Crossfeed, IR, Dynamic EQ, Auto Loudness ก่อน แล้วเปิดเฉพาะที่ Preset กำหนด · ปิด: ระบบที่ Preset ไม่ได้ตั้งจะคงเดิม",
+                    color = tokens.textSecondary, fontSize = 12.sp, lineHeight = 17.sp)
             }
-            Switch(checked = clearFxOnPreset, onCheckedChange = onToggleClearFx)
+            AuraPillSwitch(clearFxOnPreset, tokens, onToggleClearFx)
         }
 
-        OutlinedTextField(value = search, onValueChange = { search = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("ค้นหาพรีเซ็ต เช่น vocal, bass, เกม...", fontSize = 12.sp) })
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tokens.elevated.copy(alpha = 0.55f))
+                .border(1.dp, tokens.hairline, RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            if (search.isEmpty()) Text("ค้นหาพรีเซ็ต เช่น vocal, bass, เกม...", color = tokens.textMuted, fontSize = 14.sp)
+            BasicTextField(
+                value = search, onValueChange = { search = it }, singleLine = true,
+                textStyle = TextStyle(color = tokens.textPrimary, fontSize = 14.sp), cursorBrush = SolidColor(tokens.accent),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
 
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             cats.forEach { (id, lbl) ->
                 val sel = id == selectedCat
-                Box(
+                val n = if (id == "all") allList.size else allList.count { it.cat == id }
+                Row(
                     Modifier.clip(RoundedCornerShape(99.dp))
-                        .background(if (sel) tokens.accent else tokens.elevated)
-                        .border(1.dp, tokens.hairline, RoundedCornerShape(99.dp))
+                        .background(if (sel) tokens.accent.copy(alpha = 0.12f) else tokens.elevated.copy(alpha = 0.5f))
+                        .border(1.5.dp, if (sel) tokens.accent else tokens.hairline, RoundedCornerShape(99.dp))
                         .clickable { onSelectCat(id) }
-                        .padding(horizontal = 11.dp, vertical = 6.dp)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("$lbl ${if (id == "all") allList.size else allList.count { it.cat == id }}", color = if (sel) tokens.accentFg else tokens.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(lbl, color = if (sel) tokens.accent else tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("$n", color = if (sel) tokens.accent else tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
                 }
             }
         }
 
         PresetGrid(filtered, activePreset, tokens, onApplyPreset, onDeleteUserPreset)
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, tokens.hairline, RoundedCornerShape(14.dp)).padding(vertical = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "A/B ชดเชยความดัง: ${if (abLoudnessMatch) "เปิด (Δ ${"%+.1f".format(abDeltaDb)} dB)" else "ปิด"}",
+                color = tokens.textSecondary, fontSize = 13.sp
+            )
+        }
     }
 }
 

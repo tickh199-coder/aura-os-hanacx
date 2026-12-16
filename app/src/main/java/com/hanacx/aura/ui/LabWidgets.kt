@@ -166,19 +166,26 @@ fun PresetGrid(
     onApply: (AuraPreset) -> Unit, onDelete: (String) -> Unit
 ) {
     BoxWithConstraints {
-        val columns = if (maxWidth >= 480.dp) 3 else 2
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val columns = if (maxWidth >= 600.dp) 3 else 2
+        Column(
+            Modifier.heightIn(max = 430.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             presets.chunked(columns).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEach { p ->
                         val sel = p.name == active
-                        val shape = RoundedCornerShape(12.dp)
-                        Column(Modifier.weight(1f).height(66.dp).clip(shape).background(tokens.elevated)
-                            .border(1.dp, if (sel) tokens.accent else tokens.hairline, shape)
-                            .clickable { onApply(p) }.padding(9.dp)) {
-                            Text(p.name, color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 2, lineHeight = 14.sp, overflow = TextOverflow.Ellipsis)
-                            Text(p.badge, color = tokens.textMuted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (p.cat == "user") Text("ลบ", color = tokens.accent, fontSize = 10.sp, modifier = Modifier.clickable { onDelete(p.name) })
+                        val shape = RoundedCornerShape(14.dp)
+                        Column(
+                            Modifier.weight(1f).heightIn(min = 70.dp).clip(shape)
+                                .background(if (sel) tokens.accent.copy(alpha = 0.14f) else tokens.elevated.copy(alpha = 0.55f))
+                                .border(if (sel) 1.5.dp else 1.dp, if (sel) tokens.accent else tokens.hairline, shape)
+                                .clickable { onApply(p) }.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(p.name, color = tokens.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, lineHeight = 18.sp, overflow = TextOverflow.Ellipsis)
+                            Text(p.badge.uppercase(), color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (p.cat == "user") Text("ลบ", color = tokens.accent, fontSize = 11.sp, modifier = Modifier.clickable { onDelete(p.name) })
                         }
                     }
                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
