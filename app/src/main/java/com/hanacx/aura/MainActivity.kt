@@ -156,6 +156,14 @@ fun AuraRootApp(hwSr: Int = 48000) {
             var captureLevelDb by remember { mutableFloatStateOf(-60f) }
             var captureError by remember { mutableStateOf<String?>(null) }
             var showNowPlaying by remember { mutableStateOf(false) }
+            var shuffleOn by remember { mutableStateOf(false) }
+            var sleepMin by remember { mutableIntStateOf(0) }
+            LaunchedEffect(sleepMin) {
+                if (sleepMin > 0) {
+                    delay(sleepMin * 60_000L)
+                    streamer.isPaused = true; isPlaying = false; sleepMin = 0
+                }
+            }
 
             val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
             LaunchedEffect(Unit) {
@@ -248,6 +256,13 @@ fun AuraRootApp(hwSr: Int = 48000) {
             fun hasRecordAudio() = androidx.core.content.ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
                 android.content.pm.PackageManager.PERMISSION_GRANTED
 
+            fun nextIndex(cur: Int, wrap: Boolean): Int {
+                val n = tracks.size
+                if (n == 0) return -1
+                if (shuffleOn && n > 1) { var r: Int; do { r = (0 until n).random() } while (r == cur); return r }
+                return if (cur + 1 < n) cur + 1 else if (wrap) 0 else n
+            }
+
             fun playTrackAt(idx: Int) {
                 val list = tracks
                 if (idx !in list.indices) { isPlaying = false; return }
@@ -255,7 +270,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                 activeIdx = idx; activeRadio = null; isPlaying = true
                 TrackArt.current = list[idx].uri
                 PlayClock.restart(++playToken)
-                streamer.playUri(list[idx].uri, deck = 0, onEnded = { playTrackAt(idx + 1) })   // auto-next
+                streamer.playUri(list[idx].uri, deck = 0, onEnded = { playTrackAt(nextIndex(idx, false)) })   // auto-next
                 startFgService(list[idx].title, "HANAC-X 64-bit DSP")
             }
 
@@ -269,6 +284,14 @@ fun AuraRootApp(hwSr: Int = 48000) {
                 if (added.isNotEmpty()) {
                     tracks = added + tracks.filter { old -> added.none { it.uri == old.uri } }
                     playTrackAt(0)
+                }
+            }
+
+            val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+                if (tree != null) scope.launch {
+                    LibraryStore.persist(ctx, tree)
+                    val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { LibraryStore.scan(ctx, tree) }
+                    tracks = (tracks + found).distinctBy { it.uri }
                 }
             }
 
@@ -586,20 +609,43 @@ fun AuraRootApp(hwSr: Int = 48000) {
                     enter = slideInVertically(spring(dampingRatio = 0.86f, stiffness = 320f)) { it } + fadeIn(tween(240)),
                     exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(180))
                 ) {
-                    NowPlayingDrawer(
+                    NowPlayingScreen(
                         title = if (captureActive) {
                             if (captureMode == ExternalCaptureMode.APP_AUDIO) "Live App Capture" else "Mic / Line-In Live"
                         } else activeRadio?.name ?: tracks.getOrNull(activeIdx)?.title ?: "HANAC-X DSP",
                         subtitle = if (captureActive) "${routeInfo.sampleRateHz / 1000}kHz • Self-Exclusion ON"
                         else activeRadio?.let { "${it.codec} ${it.bitrate}kbps" }
                             ?: "${tracks.getOrNull(activeIdx)?.format ?: "READY"} • ${routeInfo.routeKind} ${"%.1f".format(routeInfo.latencyMs)}ms",
+                        track = tracks.getOrNull(activeIdx).takeIf { activeRadio == null && !captureActive },
+                        isRadio = activeRadio != null || captureActive || activeIdx < 0,
                         isPlaying = isPlaying,
+                        playToken = playToken,
+                        durationMs = streamer.durationMs,
+                        shuffleOn = shuffleOn,
+                        sleepMin = sleepMin,
                         abHolding = abHolding,
                         telemetry = telemetry,
                         tokens = tokens,
                         onClose = { showNowPlaying = false },
                         onPlayPause = { isPlaying = !isPlaying; streamer.isPaused = !isPlaying },
+                        onPrev = {
+                            if (PlayClock.nowMs() > 3000L || activeIdx <= 0) { streamer.seekTo(0); PlayClock.seekTo(0) }
+                            else playTrackAt(activeIdx - 1)
+                        },
+                        onNext = { val n = nextIndex(activeIdx, true); if (n in tracks.indices) playTrackAt(n) },
+                        onShuffle = { shuffleOn = !shuffleOn },
+                        onSeek = { ms -> streamer.seekTo(ms); PlayClock.seekTo(ms) },
+                        onSleep = { sleepMin = when (sleepMin) { 0 -> 15; 15 -> 30; 30 -> 60; else -> 0 } },
                         onOpenLab = { showNowPlaying = false; currentTab = AuraTab.DSP },
+                        onOpenVisuals = { showNowPlaying = false; currentTab = AuraTab.SETTINGS; settingsSub = SettingsSubPage.VISUALS },
+                        onAddSongs = { pickFilesLauncher.launch(arrayOf("audio/*")) },
+                        onScanFolder = { folderLauncher.launch(null) },
+                        onLyricsFile = { u ->
+                            LibraryStore.persist(ctx, u)
+                            val cur = tracks.getOrNull(activeIdx)
+                            if (cur != null) tracks = tracks.map { if (it.uri == cur.uri) it.copy(lrc = u) else it }
+                        },
+                        onCover = { u -> AuraImages.set(ctx, AuraImageKind.COVER, u) },
                         onAbHoldChange = { holding ->
                             if (holding) abLockedDeltaDb = telemetry.abLoudnessDeltaDb
                             abHolding = holding

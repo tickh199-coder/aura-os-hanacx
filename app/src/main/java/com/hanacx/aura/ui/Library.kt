@@ -97,10 +97,13 @@ object LibraryStore {
 private val STAMP = Regex("""\[(\d{1,3}):(\d{2}(?:[.:]\d{1,3})?)]""")
 
 /** Returns (milliseconds, line). Lines without a timestamp get -1. UTF-8 with a Thai TIS-620 fallback. */
-private fun readLyrics(ctx: Context, uri: Uri): List<Pair<Long, String>> = runCatching {
+internal fun readLyrics(ctx: Context, uri: Uri): List<Pair<Long, String>> = runCatching {
     val bytes = ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
     val utf = String(bytes, Charsets.UTF_8)
-    val text = (if ('\uFFFD' in utf) String(bytes, charset("TIS-620")) else utf).removePrefix("\uFEFF")
+    parseLyrics((if ('\uFFFD' in utf) String(bytes, charset("TIS-620")) else utf).removePrefix("\uFEFF"))
+}.getOrDefault(emptyList())
+
+internal fun parseLyrics(text: String): List<Pair<Long, String>> = runCatching {
     val timed = text.lines().flatMap { line ->
         val words = line.replace(STAMP, "").trim()
         STAMP.findAll(line).map { m ->
@@ -146,6 +149,11 @@ object PlayClock {
     private var since = 0L
 
     fun restart(t: Int) { token = t; played = 0; since = 0 }
+
+    fun nowMs(): Long = played + if (since != 0L) android.os.SystemClock.elapsedRealtime() - since else 0L
+
+    /** Jump the displayed clock to [ms] (after a seek). */
+    fun seekTo(ms: Long) { played = ms; if (since != 0L) since = android.os.SystemClock.elapsedRealtime() }
 
     fun update(playing: Boolean) {
         val now = android.os.SystemClock.elapsedRealtime()

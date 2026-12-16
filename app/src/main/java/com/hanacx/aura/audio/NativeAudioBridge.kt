@@ -171,6 +171,9 @@ class AuraTrackStreamer(private val context: Context) {
         }
     @Volatile var currentPositionMs = 0L
     @Volatile var durationMs = 0L
+    @Volatile private var pendingSeekMs = -1L
+    /** Asks the running decoder to jump to [ms]; applied between two decode blocks. */
+    fun seekTo(ms: Long) { pendingSeekMs = ms.coerceAtLeast(0L) }
     /** Human-readable description of what the decoder really produced, e.g. "audio/flac · 96000 Hz · 2ch · FLOAT". */
     @Volatile var sourceInfo: String = ""
         private set
@@ -201,6 +204,7 @@ class AuraTrackStreamer(private val context: Context) {
         val prev = decodeJob
         prev?.cancel()
         val myGen = ++generation
+        pendingSeekMs = -1L
         isPaused = false
         decodeJob = scope.launch {
             prev?.join()
@@ -264,6 +268,18 @@ class AuraTrackStreamer(private val context: Context) {
             var pcm = FloatArray(8192 * 2)
 
             while (currentCoroutineContext().isActive && !outputDone) {
+                val seek = pendingSeekMs
+                if (seek >= 0L) {
+                    pendingSeekMs = -1L
+                    val target = if (durationMs > 0) seek.coerceAtMost(durationMs - 200L).coerceAtLeast(0L) else seek
+                    runCatching {
+                        extractor.seekTo(target * 1000L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                        codec.flush()
+                        inputDone = false
+                        NativeAudioBridge.clearDeck(deck)
+                        NativeAudioBridge.setActiveDeck(deck, 0)
+                    }
+                }
                 if (!inputDone) {
                     val inIdx = codec.dequeueInputBuffer(5_000)
                     if (inIdx >= 0) {
