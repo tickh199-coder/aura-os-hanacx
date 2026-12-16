@@ -297,11 +297,16 @@ data class DspConfig(
 
         putB(bypass); putB(autoPreampOn); put(manualTrimDb)
         put(bassDb); put(bassFreq); put(midDb); put(trebleDb); put(mudCutDb); put(clarityDb)
-        putB(deEsserOn); put(deEsserThreshDb); put(deEsserDepthDb); put(bassEnhancePct); put(monitorGainDb)
+        // Sibilance Guard = a stronger, earlier-acting use of the real 6.5 kHz de-esser (on even if the main switch is off).
+        val guard = sibilanceGuard
+        putB(deEsserOn || guard); put(if (guard) deEsserThreshDb - 4f else deEsserThreshDb); put(if (guard) maxOf(deEsserDepthDb, 3f) else deEsserDepthDb)
+        put(bassEnhancePct); put(monitorGainDb)
         putB(loudnessMatchOn); putB(limiterOn && advLookahead); putB(truePeakOn); put(limiterCeilDb); put(advReleaseMs)
-        putB(limAdaptive); put(limClipPct); put(exciterPct); put(exciterFreq); put(exciterWarmthPct); put(airPct)
+        // Transient Preservation: below 100 % the glue compressor attacks faster and the clipper bites more; 100 % = untouched.
+        val tk = (transientKeepPct / 100f).coerceIn(0f, 1f)
+        putB(limAdaptive); put(limClipPct * (1f + (1f - tk) * 0.5f)); put(exciterPct); put(exciterFreq); put(exciterWarmthPct); put(airPct)
         put(vbassPct); put(vbassFreq); put(vbassWarmthPct)
-        put(gluePct); put(glueAttackMs); put(glueReleaseMs); put(glueMixPct); put(glueScHz); put(glueMakeupDb)
+        put(gluePct); put(glueAttackMs * (0.25f + 0.75f * tk)); put(glueReleaseMs); put(glueMixPct); put(glueScHz); put(glueMakeupDb)
         put(mbPct); put(mbX1Hz); put(mbX2Hz); put(mbThreshShift); put(mbLowDb); put(mbMidDb); put(mbHighDb)
         put(widthPct); put(stagePct); put(depthPct); put(heightPct)
         put(roomMixPct); put(roomSizePct); put(roomDampingPct); put(earlyRefPct); put(lateRefPct); put(roomBleedPct)

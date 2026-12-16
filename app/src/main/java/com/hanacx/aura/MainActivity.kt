@@ -1317,7 +1317,7 @@ val MATRIX_ITEMS = listOf(
     MatrixItem("Tone & EQ", "True PEQ up to 32 points / 1/3-octave 31 band", MatrixStatus.CONNECTED, "Rust 32 × biquad with glide + AutoEQ"),
     MatrixItem("Vocal & Clarity", "Vocal Clarity (2.8 kHz Presence)", MatrixStatus.CONNECTED, "Rust biquad peaking"),
     MatrixItem("Vocal & Clarity", "De-esser & De-esser Depth (0–8 dB)", MatrixStatus.CONNECTED, "Rust 6.5 kHz dynamic attenuation"),
-    MatrixItem("Vocal & Clarity", "Sibilance Guard & Transient Preservation", MatrixStatus.CONCEPT, "UI setting only (as on the web) — not sent to DSP"),
+    MatrixItem("Vocal & Clarity", "Sibilance Guard & Transient Preservation", MatrixStatus.WIRED, "De-esser 6.5 kHz stronger/earlier + Glue attack/clip scaling"),
     MatrixItem("Bass & Dynamics", "Bass Enhancement & Monitor Gain", MatrixStatus.CONNECTED, "Rust harmonic sub generator + output gain"),
     MatrixItem("Bass & Dynamics", "Loudness Match (Auto-Gain Compensation)", MatrixStatus.CONNECTED, "Rust inverse-EQ energy compensation"),
     MatrixItem("Bass & Dynamics", "Lookahead True-Peak Limiter & Fault Auto-Bypass", MatrixStatus.CONNECTED, "Rust 4× TP limiter + FTZ guard + rearm"),
