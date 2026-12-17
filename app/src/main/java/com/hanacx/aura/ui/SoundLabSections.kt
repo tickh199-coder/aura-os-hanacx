@@ -1139,11 +1139,12 @@ private fun ToggleTile(label: String, active: Boolean, tokens: AuraThemeTokens, 
 
 @Composable
 private fun SmallActionPill(text: String, bg: Color, fg: Color, modifier: Modifier, onClick: () -> Unit) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     Box(
         modifier.clip(RoundedCornerShape(8.dp))
             .background(bg)
             .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
-            .clickable { onClick() }
+            .clickable { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); onClick() }
             .padding(horizontal = 8.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {

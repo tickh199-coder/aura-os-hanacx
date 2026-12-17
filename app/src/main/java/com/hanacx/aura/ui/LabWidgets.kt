@@ -20,9 +20,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -225,4 +227,44 @@ fun Switch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Mo
                 .shadow(3.dp, RoundedCornerShape(99.dp)).clip(RoundedCornerShape(99.dp)).background(Color.White)
         )
     }
+}
+
+/** App-wide slider (shadows material3 Slider in this package): slim glowing accent track, ringed thumb that grows while dragged. */
+@Composable
+fun Slider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    steps: Int = 0,
+    onValueChangeFinished: (() -> Unit)? = null,
+    colors: androidx.compose.material3.SliderColors? = null
+) {
+    val accent = androidx.compose.material3.MaterialTheme.colorScheme.primary
+    val rail = androidx.compose.material3.MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val dragging by interaction.collectIsDraggedAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val grow by androidx.compose.animation.core.animateDpAsState(if (dragging || pressed) 24.dp else 18.dp, label = "thumb")
+    androidx.compose.material3.Slider(
+        value = value, onValueChange = onValueChange, modifier = modifier, enabled = enabled,
+        valueRange = valueRange, steps = steps, onValueChangeFinished = onValueChangeFinished, interactionSource = interaction,
+        thumb = {
+            Box(
+                Modifier.size(grow).shadow(6.dp, CircleShape, ambientColor = accent, spotColor = accent)
+                    .clip(CircleShape).background(Color.White).border(3.dp, accent, CircleShape)
+            )
+        },
+        track = { st ->
+            val span = (st.valueRange.endInclusive - st.valueRange.start).coerceAtLeast(1e-6f)
+            val f = ((st.value - st.valueRange.start) / span).coerceIn(0f, 1f)
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(rail)) {
+                Box(
+                    Modifier.fillMaxWidth(f).fillMaxHeight().clip(CircleShape)
+                        .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.55f), accent)))
+                )
+            }
+        }
+    )
 }
