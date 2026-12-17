@@ -91,6 +91,8 @@ class AuraNativeAudio final : public oboe::AudioStreamDataCallback, public oboe:
     float ir_mix_applied_{-1.0f}, ir_trim_applied_{-99.0f};
 
     std::atomic<bool> capture_mode_{false};
+    // Live-capture jitter buffer target. Low on purpose: the source app keeps playing on its own, so every ms here is audible as echo.
+    std::atomic<uint32_t> capture_target_ms_{24};
     std::atomic<bool> paused_{false};
     float pause_gain_{1.0f};                      // audio thread only
     uint32_t ramp_in_pos_{0}, ramp_in_len_{0};    // audio thread only: click-free start of new material
@@ -196,7 +198,10 @@ public:
         if (deck == 0 || deck == 1) decks_[deck].clear();
     }
 
-    void setCaptureMode(bool enabled) noexcept { capture_mode_.store(enabled, std::memory_order_release); }
+    void setCaptureMode(bool enabled) noexcept {
+        if (enabled) capture_target_ms_.store(24, std::memory_order_relaxed);
+        capture_mode_.store(enabled, std::memory_order_release);
+    }
     void setPaused(bool p) noexcept { paused_.store(p, std::memory_order_release); }
 
     void updateParams(const HanacxDspParams& p) noexcept { params_.write(p); }
@@ -291,9 +296,14 @@ private:
         size_t target = 0;
         if (adaptive) {
             const uint32_t src = src_rate_.load(std::memory_order_relaxed);
-            target = std::max<size_t>(static_cast<size_t>(src) * 60 / 1000, 2048);
+            target = std::max<size_t>(static_cast<size_t>(src) * capture_target_ms_.load(std::memory_order_relaxed) / 1000, 768);
         }
         const size_t under = d.readResampled(dst, frames, hw, target);
+        if (adaptive && under > 0 && !paused_.load(std::memory_order_relaxed)) {
+            // Starved: grow the jitter buffer a little (24 -> 90 ms max) so the glitch does not repeat.
+            const uint32_t cur = capture_target_ms_.load(std::memory_order_relaxed);
+            if (cur < 90) capture_target_ms_.store(cur + 6, std::memory_order_relaxed);
+        }
         if (under > 0 && !paused_.load(std::memory_order_relaxed)) {
             underrun_frames_.fetch_add(under, std::memory_order_relaxed);
         }

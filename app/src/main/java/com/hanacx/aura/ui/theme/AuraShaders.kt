@@ -295,9 +295,6 @@ fun InteractivePeqCanvas(
             val c = if (idx == 2) tokens.strong.copy(alpha = 0.48f) else tokens.hairline
             drawLine(c, Offset(0f, size.height * ry), Offset(size.width, size.height * ry), stroke)
         }
-        listOf(0.215f to "+12", 0.3575f to "+6", 0.5f to "0", 0.6425f to "-6", 0.785f to "-12").forEach { (ry, lbl) ->
-            drawContext.canvas.nativeCanvas.drawText(lbl, 4f, size.height * ry - 4f, textPaint)
-        }
         listOf(32f to "32", 64f to "64", 125f to "125", 250f to "250", 500f to "500", 1000f to "1k", 2000f to "2k", 4000f to "4k", 8000f to "8k", 16000f to "16k").forEach { (gf, lbl) ->
             val gx = ((ln(gf) - logMin) / (logMax - logMin)) * size.width
             drawLine(tokens.hairline, Offset(gx, 0f), Offset(gx, size.height), 0.7.dp.toPx())

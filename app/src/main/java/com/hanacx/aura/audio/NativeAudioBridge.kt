@@ -584,7 +584,7 @@ class AuraAppCaptureSession {
 
                 val builder = AudioRecord.Builder()
                     .setAudioFormat(fmt)
-                    .setBufferSizeInBytes(max(minBuf * 4, 16384))
+                    .setBufferSizeInBytes(max(minBuf * 2, 4096))
 
                 if (captureCfg != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     builder.setAudioPlaybackCaptureConfig(captureCfg)
@@ -620,8 +620,8 @@ class AuraAppCaptureSession {
         }
 
         job = scope.launch {
-            val floatBuf = FloatArray(1024)
-            val shortBuf = ShortArray(1024)
+            val floatBuf = FloatArray(512)   // 256 stereo frames ≈ 5 ms: small reads keep capture latency low
+            val shortBuf = ShortArray(512)
             while (isActive && rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 if (useFloat) {
                     val read = rec.read(floatBuf, 0, floatBuf.size, AudioRecord.READ_BLOCKING)
