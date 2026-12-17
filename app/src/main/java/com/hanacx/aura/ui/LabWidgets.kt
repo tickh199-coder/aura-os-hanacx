@@ -20,6 +20,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -192,5 +195,34 @@ fun PresetGrid(
                 }
             }
         }
+    }
+}
+
+/**
+ * App-wide switch. Shadows material3 Switch inside this package (same trick as Text) so every toggle gets the
+ * web-style pill: accent track with glow, big white thumb that stretches while pressed, and a haptic tick.
+ */
+@Composable
+fun Switch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val haptic = LocalHapticFeedback.current
+    val accent = androidx.compose.material3.MaterialTheme.colorScheme.primary
+    val off = androidx.compose.material3.MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
+    val track by androidx.compose.animation.animateColorAsState(if (checked) accent else off, label = "swTrack")
+    val x by androidx.compose.animation.core.animateDpAsState(if (checked) 24.dp else 2.dp, spring(stiffness = Spring.StiffnessMedium), label = "swX")
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val thumbW by androidx.compose.animation.core.animateDpAsState(if (pressed) 30.dp else 24.dp, label = "swW")
+    Box(
+        modifier.alpha(if (enabled) 1f else 0.4f)
+            .width(52.dp).height(28.dp).clip(RoundedCornerShape(99.dp)).background(track)
+            .border(1.dp, if (checked) accent.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(99.dp))
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled && onCheckedChange != null) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onCheckedChange?.invoke(!checked)
+            }
+    ) {
+        Box(
+            Modifier.offset(x - (if (checked) (thumbW - 24.dp) else 0.dp), 2.dp).width(thumbW).height(24.dp)
+                .shadow(3.dp, RoundedCornerShape(99.dp)).clip(RoundedCornerShape(99.dp)).background(Color.White)
+        )
     }
 }

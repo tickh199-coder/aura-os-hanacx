@@ -2,7 +2,6 @@ package com.hanacx.aura.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
-import androidx.compose.material3.Switch
 import com.hanacx.aura.ui.theme.AuraGlassCard
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border

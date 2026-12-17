@@ -21,8 +21,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -393,7 +391,7 @@ fun NowPlayingScreen(
                 @Composable fun toggle(t: String, v: Boolean, on: (Boolean) -> Unit) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(t, color = tokens.textPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        Switch(v, { on(it); look.save(ctx) }, colors = SwitchDefaults.colors(checkedTrackColor = tokens.accent, checkedThumbColor = tokens.accentFg))
+                        Switch(v, { on(it); look.save(ctx) })
                     }
                 }
                 @Composable fun slide(t: String, v: Int, lo: Int, hi: Int, unit: String, on: (Int) -> Unit) {
