@@ -229,6 +229,7 @@ fun Switch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Mo
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 /** App-wide slider (shadows material3 Slider in this package): slim glowing accent track, ringed thumb that grows while dragged. */
 @Composable
 fun Slider(
