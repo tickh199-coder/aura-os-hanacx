@@ -216,10 +216,13 @@ fun InteractivePeqCanvas(
         }
     }
 
+    val bubblePaint = remember {
+        Paint().apply { isAntiAlias = true; color = android.graphics.Color.WHITE; textSize = 24f; typeface = android.graphics.Typeface.MONOSPACE }
+    }
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
-            .height(216.dp)
+            .height(240.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(tokens.canvasBg)
             .drawWithContent {
@@ -337,6 +340,11 @@ fun InteractivePeqCanvas(
         drawPath(path, tokens.accent.copy(alpha = 0.35f), style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round))
         drawPath(path, androidx.compose.ui.graphics.lerp(tokens.accent, Color.White, 0.35f), style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round))
 
+        // Headroom rails (±12 dB dashed): the limiter keeps the curve between these, no numbers on purpose.
+        for (sgn in listOf(-1f, 1f)) {
+            val ry = midY - sgn * (softDb(12f) / 16f) * (size.height * 0.38f)
+            drawLine(Color(0xFFF59E0B).copy(alpha = 0.28f), Offset(0f, ry), Offset(size.width, ry), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 9f)))
+        }
         bands.forEachIndexed { i, b ->
             val nx = ((ln(b.fc.coerceIn(20f, 20000f)) - logMin) / (logMax - logMin)) * size.width
             val ny = midY - (softDb(b.gainDb) / 16f) * (size.height * 0.38f)
@@ -348,6 +356,20 @@ fun InteractivePeqCanvas(
             drawCircle(Color.Black.copy(alpha = 0.55f), radius = rNode, center = Offset(nx, ny))
             drawCircle(if (isSel) Color.White else if (b.enabled) tokens.accent else tokens.textMuted, radius = rNode, center = Offset(nx, ny), style = Stroke(2.dp.toPx()))
             drawContext.canvas.nativeCanvas.drawText((i + 1).toString(), nx - 6f, ny - rNode - 6f, textPaint)
+        }
+        // Readout bubble for the selected band: type · frequency · gain, kept inside the frame.
+        bands.getOrNull(selectedIdx)?.let { sb ->
+            val nx = ((ln(sb.fc.coerceIn(20f, 20000f)) - logMin) / (logMax - logMin)) * size.width
+            val ny = midY - (softDb(sb.gainDb) / 16f) * (size.height * 0.38f)
+            val fTxt = if (sb.fc >= 1000f) "%.1f kHz".format(sb.fc / 1000f) else "${sb.fc.roundToInt()} Hz"
+            val txt = "$fTxt  ${"%+.1f".format(sb.gainDb)} dB"
+            val bw = bubblePaint.measureText(txt) + 22f
+            val bh = 38f
+            val bx = (nx - bw / 2f).coerceIn(6f, size.width - bw - 6f)
+            val by = (if (ny > bh + 34f) ny - bh - 26f else ny + 26f).coerceIn(6f, size.height - bh - 6f)
+            drawRoundRect(Color.Black.copy(alpha = 0.72f), Offset(bx, by), Size(bw, bh), androidx.compose.ui.geometry.CornerRadius(12f))
+            drawRoundRect(tokens.accent.copy(alpha = 0.9f), Offset(bx, by), Size(bw, bh), androidx.compose.ui.geometry.CornerRadius(12f), style = Stroke(1.2f))
+            drawContext.canvas.nativeCanvas.drawText(txt, bx + 11f, by + 26f, bubblePaint)
         }
     }
 }

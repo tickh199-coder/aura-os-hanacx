@@ -1330,71 +1330,111 @@ private fun ConcertHallPanel(dsp: DspConfig, tokens: AuraThemeTokens, onUpdateDs
 
 
 // ---- Neural Insight: plain-language advice computed from the live 64-band analyzer (web: evaluateNeuralInsight) ----
-private enum class InsightKind { IDLE, OK, SIB, MUD, VOCAL }
+private enum class InsightKind { IDLE, OK, SIB, MUD, VOCAL, BASS, DULL }
 
 @Composable
 private fun NeuralInsightCard(
     dsp: DspConfig, spectrum64: FloatArray, isPlaying: Boolean,
     tokens: AuraThemeTokens, alpha: Float, onUpdateDsp: (DspConfig) -> Unit
 ) {
+    // Everything the polling loop reads goes through these: the loop is launched once, so reading `dsp` / `isPlaying`
+    // directly would freeze them at their first value (the old card kept suggesting fixes that were already applied).
     val spec by rememberUpdatedState(spectrum64)
+    val dspNow by rememberUpdatedState(dsp)
+    val playingNow by rememberUpdatedState(isPlaying)
     var kind by remember { mutableStateOf(InsightKind.IDLE) }
-    var sibD by remember { mutableFloatStateOf(0f) }
-    var mudD by remember { mutableFloatStateOf(0f) }
-    var vocD by remember { mutableFloatStateOf(0f) }
+    val dev = remember { mutableStateListOf(0f, 0f, 0f, 0f, 0f) }   // dB vs overall: sib, mud, vocal, bass, air
+    var appliedMsg by remember { mutableStateOf<String?>(null) }
     val bandFc = remember { DoubleArray(64) { 25.0 * Math.pow(18000.0 / 25.0, it / 63.0) } }
     fun mean(lo: Double, hi: Double): Float {
         var sum = 0f; var n = 0
         for (i in 0 until 64) if (bandFc[i] in lo..hi && i < spec.size) { sum += spec[i]; n++ }
         return if (n == 0) 0f else sum / n
     }
-    LaunchedEffect(isPlaying) {
-        var sib = false; var mud = false; var voc = false
+    LaunchedEffect(Unit) {
+        var hold = IntArray(5)          // consecutive polls a condition has been true (dwell time, ~0.9 s)
         while (true) {
-            kotlinx.coroutines.delay(450)
-            if (!isPlaying || spec.size < 64) { kind = InsightKind.IDLE; sib = false; mud = false; voc = false; continue }
-            val all = spec.take(64).average().toFloat()
-            if (all < 0.05f) { kind = InsightKind.IDLE; continue }
-            sibD += 0.35f * ((mean(5000.0, 9000.0) - all) - sibD)
-            mudD += 0.35f * ((mean(150.0, 500.0) - all) - mudD)
-            vocD += 0.35f * ((mean(1000.0, 4000.0) - all) - vocD)
-            // hysteresis so the card does not flicker between states
-            sib = if (sib) sibD > 0.07f else sibD > 0.11f
-            mud = if (mud) mudD > 0.07f else mudD > 0.11f
-            voc = if (voc) vocD < -0.04f else vocD < -0.08f
-            kind = when {
-                sib && dsp.deEsserDepthDb < 4.5f -> InsightKind.SIB
-                mud && dsp.mudCutDb < 2.5f -> InsightKind.MUD
-                voc && dsp.clarityDb < 3f -> InsightKind.VOCAL
-                else -> InsightKind.OK
-            }
+            kotlinx.coroutines.delay(300)
+            val s = spec
+            if (!playingNow || s.size < 64) { kind = InsightKind.IDLE; hold.fill(0); for (i in 0 until 5) dev[i] = 0f; continue }
+            val all = s.take(64).average().toFloat()
+            if (all < 0.04f) { kind = InsightKind.IDLE; hold.fill(0); continue }
+            val raw = floatArrayOf(
+                mean(5000.0, 9000.0) - all, mean(150.0, 500.0) - all, mean(1000.0, 4000.0) - all,
+                mean(35.0, 120.0) - all, mean(10000.0, 16000.0) - all
+            )
+            for (i in 0 until 5) dev[i] += 0.25f * (raw[i] * 78f - dev[i])
+            val d = dspNow
+            // thresholds in dB relative to the (tilt-compensated, so flat = balanced) overall level; hysteresis via hold counters
+            val cond = booleanArrayOf(
+                dev[0] > 7f && d.deEsserDepthDb < 4.5f,
+                dev[1] > 7f && d.mudCutDb < 2.5f,
+                dev[2] < -6f && d.clarityDb < 3f,
+                dev[3] > 9f && d.bassDb > -2f,
+                dev[4] < -12f && d.trebleDb < 2f
+            )
+            for (i in 0 until 5) hold[i] = if (cond[i]) minOf(hold[i] + 1, 6) else maxOf(hold[i] - 2, 0)
+            val order = listOf(InsightKind.SIB, InsightKind.MUD, InsightKind.VOCAL, InsightKind.BASS, InsightKind.DULL)
+            val hit = (0 until 5).firstOrNull { hold[it] >= 3 }
+            kind = if (hit != null) order[hit] else InsightKind.OK
+            if (hit != null) appliedMsg = null
         }
     }
     val (badge, text, action) = when (kind) {
         InsightKind.IDLE -> Triple("STANDBY", "รอรับสัญญาณเสียง — กดเล่นเพลงหรือเปิดวิทยุเพื่อให้ Neural Observer วิเคราะห์", null)
-        InsightKind.OK -> Triple("BALANCED", "สมดุลสเปกตรัมอยู่ในเกณฑ์ดี — ไม่พบเสียงเสียดหู", null)
-        InsightKind.SIB -> Triple("SUGGESTION", "ตรวจพบเสียงซิบิลแลนซ์สูง (ย่าน 5–9 kHz เด่นกว่าภาพรวม ${"%+.0f".format(sibD * 78f)} dB) — แนะนำเปิด De-esser 5.0 dB", "เปิด De-esser 5.0 dB")
-        InsightKind.MUD -> Triple("SUGGESTION", "ตรวจพบย่าน Low-Mid หนาแน่น (150–500 Hz เด่นกว่าภาพรวม ${"%+.0f".format(mudD * 78f)} dB) — แนะนำเพิ่ม Mud Cut 3.0 dB", "เพิ่ม Mud Cut 3.0 dB")
-        InsightKind.VOCAL -> Triple("INFO", "เสียงร้องอยู่กลางมิกซ์ (ย่าน 1–4 kHz ต่ำกว่าภาพรวม ${"%.0f".format(-vocD * 78f)} dB) — แนะนำเพิ่ม Vocal Clarity +3.5 dB", "เพิ่ม Vocal Clarity +3.5 dB")
+        InsightKind.OK -> Triple("BALANCED", appliedMsg ?: "สมดุลสเปกตรัมอยู่ในเกณฑ์ดี — ไม่พบเสียงเสียดหู", null)
+        InsightKind.SIB -> Triple("SUGGESTION", "ซิบิลแลนซ์สูง (ย่าน 5–9 kHz เด่นกว่าภาพรวม ${"%+.0f".format(dev[0])} dB) — แนะนำเปิด De-esser 5.0 dB", "เปิด De-esser 5.0 dB")
+        InsightKind.MUD -> Triple("SUGGESTION", "ย่าน Low-Mid หนาแน่น (150–500 Hz เด่นกว่าภาพรวม ${"%+.0f".format(dev[1])} dB) — แนะนำเพิ่ม Mud Cut 3.0 dB", "เพิ่ม Mud Cut 3.0 dB")
+        InsightKind.VOCAL -> Triple("INFO", "เสียงร้องจมในมิกซ์ (ย่าน 1–4 kHz ต่ำกว่าภาพรวม ${"%.0f".format(-dev[2])} dB) — แนะนำเพิ่ม Vocal Clarity +3.5 dB", "เพิ่ม Vocal Clarity +3.5 dB")
+        InsightKind.BASS -> Triple("SUGGESTION", "เบสล้นเกินไป (ย่าน 35–120 Hz เด่นกว่าภาพรวม ${"%+.0f".format(dev[3])} dB) — แนะนำลด Bass −2.0 dB", "ลด Bass −2.0 dB")
+        InsightKind.DULL -> Triple("INFO", "เสียงทึบ ขาดอากาศ (ย่าน 10–16 kHz ต่ำกว่าภาพรวม ${"%.0f".format(-dev[4])} dB) — แนะนำเพิ่ม Treble +2.0 dB", "เพิ่ม Treble +2.0 dB")
     }
     val warnC = Color(0xFFF59E0B)
     AuraGlassCard(tokens = tokens, alpha = alpha, activeGlow = false, paddingValues = PaddingValues(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Neural Insight · คำแนะนำเสียง", Modifier.weight(1f), color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            val hot = kind == InsightKind.SIB || kind == InsightKind.MUD
+            val hot = kind == InsightKind.SIB || kind == InsightKind.MUD || kind == InsightKind.BASS
             Text(badge, color = if (hot) warnC else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (hot) warnC.copy(alpha = 0.18f) else tokens.elevated).padding(horizontal = 8.dp, vertical = 3.dp))
         }
         Text(text, color = tokens.textSecondary, fontSize = 12.sp)
+        // live deviation meters: proves the analyser is running, and shows how far each region is from "balanced"
+        if (kind != InsightKind.IDLE) {
+            val labels = listOf("SIB 5–9k", "MUD 150–500", "VOCAL 1–4k", "BASS 35–120", "AIR 10–16k")
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                labels.forEachIndexed { i, lb ->
+                    val v = dev[i]
+                    val bad = when (i) { 0, 1 -> v > 7f; 2 -> v < -6f; 3 -> v > 9f; else -> v < -12f }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(lb, color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp, modifier = Modifier.width(78.dp))
+                        val trackC = tokens.strong.copy(alpha = 0.5f)
+                        val barC = if (bad) warnC else tokens.accent
+                        Canvas(Modifier.weight(1f).height(8.dp)) {
+                            val h = size.height; val cx = size.width / 2f
+                            drawRoundRect(trackC, cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2f))
+                            val len = (v / 20f).coerceIn(-1f, 1f) * cx
+                            drawRoundRect(barC, topLeft = Offset(if (len >= 0f) cx else cx + len, 0f), size = Size(kotlin.math.abs(len).coerceAtLeast(2f), h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2f))
+                            drawLine(Color.White.copy(alpha = 0.5f), Offset(cx, 0f), Offset(cx, h), 1.5f)
+                        }
+                        Text("${"%+.0f".format(v)} dB", color = if (bad) warnC else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 9.sp, modifier = Modifier.width(44.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                    }
+                }
+            }
+        }
         if (action != null) {
             SmallActionPill(action, tokens.accent, tokens.accentFg, Modifier.fillMaxWidth()) {
+                val d = dspNow
                 onUpdateDsp(
                     when (kind) {
-                        InsightKind.SIB -> dsp.copy(deEsserOn = true, deEsserDepthDb = 5f)
-                        InsightKind.MUD -> dsp.copy(mudCutDb = 3f)
-                        else -> dsp.copy(clarityDb = 3.5f)
+                        InsightKind.SIB -> d.copy(deEsserOn = true, deEsserDepthDb = 5f)
+                        InsightKind.MUD -> d.copy(mudCutDb = 3f)
+                        InsightKind.BASS -> d.copy(bassDb = (d.bassDb - 2f).coerceAtLeast(-12f))
+                        InsightKind.DULL -> d.copy(trebleDb = (d.trebleDb + 2f).coerceAtMost(12f))
+                        else -> d.copy(clarityDb = 3.5f)
                     }
                 )
+                appliedMsg = "✓ ปรับตามคำแนะนำแล้ว — กำลังวิเคราะห์ต่อ"
+                kind = InsightKind.OK
             }
         }
     }
