@@ -1413,8 +1413,8 @@ private fun NeuralInsightCard(
                             val h = size.height; val cx = size.width / 2f
                             drawRoundRect(trackC, cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2f))
                             val len = (v / 20f).coerceIn(-1f, 1f) * cx
-                            drawRoundRect(barC, topLeft = Offset(if (len >= 0f) cx else cx + len, 0f), size = Size(kotlin.math.abs(len).coerceAtLeast(2f), h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2f))
-                            drawLine(Color.White.copy(alpha = 0.5f), Offset(cx, 0f), Offset(cx, h), 1.5f)
+                            drawRoundRect(barC, topLeft = androidx.compose.ui.geometry.Offset(if (len >= 0f) cx else cx + len, 0f), size = androidx.compose.ui.geometry.Size(kotlin.math.abs(len).coerceAtLeast(2f), h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2f))
+                            drawLine(Color.White.copy(alpha = 0.5f), androidx.compose.ui.geometry.Offset(cx, 0f), androidx.compose.ui.geometry.Offset(cx, h), 1.5f)
                         }
                         Text("${"%+.0f".format(v)} dB", color = if (bad) warnC else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 9.sp, modifier = Modifier.width(44.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
                     }
