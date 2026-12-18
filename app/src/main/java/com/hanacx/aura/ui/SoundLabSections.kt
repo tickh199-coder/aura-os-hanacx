@@ -482,6 +482,26 @@ private fun AnalyzerContainerCard(
         }
 
         if (analyzerMode == AnalyzerViewMode.RTA_PEQ) {
+            // Web-style header: title + Preamp chip, lock pill, and the GR GUARD meter driven by the real curve.
+            val peak = (eqCurve.maxOrNull() ?: 0f).coerceAtLeast(0f)
+            val guardDb = peak + maxOf(0f, dsp.bassDb) * 0.3f
+            val amber = Color(0xFFF59E0B)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("True PEQ Response", color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Box(Modifier.clip(RoundedCornerShape(99.dp)).background(amber.copy(alpha = 0.16f)).border(1.dp, amber.copy(alpha = 0.5f), RoundedCornerShape(99.dp)).padding(horizontal = 9.dp, vertical = 3.dp)) {
+                    Text("Preamp: ${"%.1f".format(-guardDb)} dB", color = amber, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("GR GUARD", color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                Box(Modifier.weight(1f).height(7.dp).clip(CircleShape).background(tokens.strong.copy(alpha = 0.5f))) {
+                    Box(Modifier.fillMaxWidth((guardDb / 12f).coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape).background(amber))
+                }
+                Text("${"%.1f".format(-guardDb)} dB", color = amber, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(10.dp))
             InteractivePeqCanvas(
                 bands = dsp.peqBands,
                 curveDb32 = eqCurve,

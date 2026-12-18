@@ -15,6 +15,7 @@ import com.hanacx.aura.ui.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -220,7 +221,17 @@ fun InteractivePeqCanvas(
             .height(216.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(tokens.canvasBg)
-            .border(1.dp, if (locked) Color(0x99F59E0B) else tokens.strong, RoundedCornerShape(14.dp))
+            .drawWithContent {
+                drawContent()
+                // The "limiter wall": a dashed amber frame the curve can never leave.
+                val inset = 1.2.dp.toPx()
+                drawRoundRect(
+                    Color(0xFFF59E0B).copy(alpha = if (locked) 0.85f else 0.55f),
+                    topLeft = Offset(inset, inset), size = Size(size.width - inset * 2, size.height - inset * 2),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx()),
+                    style = Stroke(1.4.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 6f)))
+                )
+            }
             .pointerInput(locked) {
                 if (locked) return@pointerInput
                 var active = -1
@@ -529,6 +540,10 @@ fun AuraRotaryKnob(
     sub: String, tokens: AuraThemeTokens, onChange: (Float) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    // pointerInput blocks are keyed on min/max only: always go through the latest value/onChange, otherwise a drag
+    // calls a stale `dsp.copy(...)` and silently overwrites every other control with its old value.
+    val valueNow by rememberUpdatedState(value)
+    val onChangeNow by rememberUpdatedState(onChange)
     var dragVal by remember { mutableStateOf(value) }
     val normTarget = ((value - min) / (max - min)).coerceIn(0f, 1f)
     val norm by animateFloatAsState(normTarget, spring(stiffness = Spring.StiffnessMedium), label = "knob")
@@ -544,23 +559,23 @@ fun AuraRotaryKnob(
             .clip(shape)
             .background(Brush.verticalGradient(listOf(tokens.surface.copy(alpha = 0.78f), tokens.elevated.copy(alpha = 0.62f))))
             .border(1.dp, if (active) tokens.accent.copy(alpha = 0.40f) else tokens.hairline, shape)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(label, color = tokens.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(6.dp))
+        Text(label, color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(2.dp))
         Canvas(
             modifier = Modifier
-                .size(112.dp)
+                .size(92.dp)
                 .pointerInput(def) {
                     detectTapGestures(onDoubleTap = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onChange(def)
+                        onChangeNow(def)
                     })
                 }
                 .pointerInput(min, max) {
                     detectDragGestures(
-                        onDragStart = { dragVal = value },
+                        onDragStart = { dragVal = valueNow },
                         onDrag = { change, drag ->
                             change.consume()
                             val prev = dragVal
@@ -568,7 +583,7 @@ fun AuraRotaryKnob(
                             if ((prev - def) * (dragVal - def) <= 0f && prev != dragVal) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             }
-                            onChange((dragVal * 10f).roundToInt() / 10f)
+                            onChangeNow((dragVal * 10f).roundToInt() / 10f)
                         }
                     )
                 }
@@ -606,10 +621,10 @@ fun AuraRotaryKnob(
         }
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(numText, color = tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(unit.trim(), color = tokens.accent.copy(alpha = 0.8f), fontSize = 13.sp, modifier = Modifier.padding(start = 3.dp, bottom = 4.dp))
+            Text(numText, color = tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(unit.trim(), color = tokens.accent.copy(alpha = 0.8f), fontSize = 11.sp, modifier = Modifier.padding(start = 3.dp, bottom = 2.dp))
         }
-        Text(sub, color = tokens.textSecondary, fontSize = 14.sp, maxLines = 1)
+        Text(sub, color = tokens.textSecondary, fontSize = 12.sp, maxLines = 1)
     }
 }
 
