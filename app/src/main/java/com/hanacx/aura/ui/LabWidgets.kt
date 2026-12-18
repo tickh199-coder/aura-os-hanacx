@@ -20,6 +20,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.ui.composed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
@@ -70,6 +74,9 @@ private fun Knob(
     val home = if (bipolar) 0f else range.start
     val frac by animateFloatAsState(((value - range.start) / span).coerceIn(0f, 1f), spring(stiffness = Spring.StiffnessMedium), label = "knob")
     var dragging by remember { mutableStateOf(false) }
+    var v by remember { mutableFloatStateOf(0f) }
+    var lastTick by remember { mutableIntStateOf(-1) }
+    val density = androidx.compose.ui.platform.LocalDensity.current.density
     val light = lerp(tokens.accent, Color.White, 0.35f)
     Column(
         modifier.clip(shape)
@@ -81,21 +88,16 @@ private fun Knob(
         Canvas(
             Modifier.padding(vertical = 8.dp).size(76.dp)
                 .pointerInput(range) { detectTapGestures(onDoubleTap = { change(home); haptic.performHapticFeedback(HapticFeedbackType.LongPress) }) }
-                .pointerInput(range) {
-                    var v = 0f
-                    var lastTick = -1
-                    detectVerticalDragGestures(
-                        onDragStart = { v = current; dragging = true; lastTick = ((v - range.start) / span * 20f).toInt() },
-                        onDragEnd = { dragging = false }, onDragCancel = { dragging = false }
-                    ) { event, dy ->
-                        event.consume()
-                        // slow drags are 3x finer than fast ones
-                        val gain = if (kotlin.math.abs(dy) < 2f) 0.35f else 1f
-                        v = (v - dy * gain / 220.dp.toPx() * span).coerceIn(range.start, range.endInclusive)
-                        val tick = ((v - range.start) / span * 20f).toInt()
-                        if (tick != lastTick) { lastTick = tick; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-                        change(v)
-                    }
+                .instantDrag(
+                    onStart = { v = current; dragging = true; lastTick = ((v - range.start) / span * 20f).toInt() },
+                    onEnd = { dragging = false }
+                ) { _, _, dy ->
+                    // slow drags are 3x finer than fast ones
+                    val gain = if (kotlin.math.abs(dy) < 2f) 0.35f else 1f
+                    v = (v - dy * gain / 200f / density * span).coerceIn(range.start, range.endInclusive)
+                    val tick = ((v - range.start) / span * 20f).toInt()
+                    if (tick != lastTick) { lastTick = tick; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                    change(v)
                 }
         ) {
             val r = size.minDimension / 2f
@@ -268,4 +270,33 @@ fun Slider(
             }
         }
     )
+}
+
+/**
+ * Drag that wins immediately: the knob consumes the finger on touch-down, so the page's vertical scroll can never steal
+ * the gesture (the usual reason knobs "feel hard to turn" inside a scrolling screen). No touch-slop wait either.
+ */
+fun Modifier.instantDrag(
+    onStart: (Offset) -> Unit = {},
+    onEnd: () -> Unit = {},
+    onDrag: (position: Offset, dx: Float, dy: Float) -> Unit
+): Modifier = composed {
+    val start by rememberUpdatedState(onStart)
+    val end by rememberUpdatedState(onEnd)
+    val drag by rememberUpdatedState(onDrag)
+    pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            down.consume()
+            start(down.position)
+            while (true) {
+                val ev = awaitPointerEvent()
+                val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                if (!c.pressed) { c.consume(); break }
+                val d = c.positionChange()
+                if (d != Offset.Zero) { drag(c.position, d.x, d.y); c.consume() }
+            }
+            end()
+        }
+    }
 }

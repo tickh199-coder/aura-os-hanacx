@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -145,6 +146,13 @@ fun BestSoundMasterCard(
         apply()
     }
 
+    var dialSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    fun dialPos(p: Offset) {
+        val c = Offset(dialSize.width / 2f, dialSize.height / 2f)
+        val deg = Math.toDegrees(atan2((p.x - c.x).toDouble(), (c.y - p.y).toDouble())).toFloat().coerceIn(-135f, 135f)
+        setAmount((deg + 135f) / 270f * 100f)
+    }
+
     // a manual change anywhere else pauses the master until the knob is turned again
     LaunchedEffect(dsp) { if (BestSound.userTookOver(dsp)) BestSound.manual = true }
     // adaptive loop (1 s, same cadence as the web)
@@ -187,15 +195,7 @@ fun BestSoundMasterCard(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("ราบเรียบ", color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                     Canvas(
-                        Modifier.size(132.dp).pointerInput(Unit) {
-                            fun pos(p: Offset) {
-                                val c = Offset(size.width / 2f, size.height / 2f)
-                                var deg = Math.toDegrees(atan2((p.x - c.x).toDouble(), (c.y - p.y).toDouble())).toFloat()
-                                deg = deg.coerceIn(-135f, 135f)
-                                setAmount((deg + 135f) / 270f * 100f)
-                            }
-                            detectDragGestures(onDragStart = { pos(it) }) { ch, _ -> ch.consume(); pos(ch.position) }
-                        }
+                        Modifier.size(132.dp).onSizeChanged { dialSize = it }.instantDrag(onStart = { dialPos(it) }) { p, _, _ -> dialPos(p) }
                     ) {
                         val c = center; val r = size.minDimension / 2f
                         for (i in 0..20) {

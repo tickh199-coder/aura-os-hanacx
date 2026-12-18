@@ -545,6 +545,7 @@ fun AuraRotaryKnob(
     val valueNow by rememberUpdatedState(value)
     val onChangeNow by rememberUpdatedState(onChange)
     var dragVal by remember { mutableStateOf(value) }
+    val density = androidx.compose.ui.platform.LocalDensity.current.density
     val normTarget = ((value - min) / (max - min)).coerceIn(0f, 1f)
     val norm by animateFloatAsState(normTarget, spring(stiffness = Spring.StiffnessMedium), label = "knob")
     val zeroNorm = if (min < 0f && max > 0f) -min / (max - min) else 0f
@@ -573,19 +574,13 @@ fun AuraRotaryKnob(
                         onChangeNow(def)
                     })
                 }
-                .pointerInput(min, max) {
-                    detectDragGestures(
-                        onDragStart = { dragVal = valueNow },
-                        onDrag = { change, drag ->
-                            change.consume()
-                            val prev = dragVal
-                            dragVal = (dragVal - (drag.y / 240f) * (max - min)).coerceIn(min, max)
-                            if ((prev - def) * (dragVal - def) <= 0f && prev != dragVal) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            }
-                            onChangeNow((dragVal * 10f).roundToInt() / 10f)
-                        }
-                    )
+                .instantDrag(onStart = { dragVal = valueNow }) { _, _, dy ->
+                    val prev = dragVal
+                    // slow drags are finer than fast ones; full travel ≈ 200 dp
+                    val gain = if (kotlin.math.abs(dy) < 2f) 0.4f else 1f
+                    dragVal = (dragVal - dy * gain / (200f * density) * (max - min)).coerceIn(min, max)
+                    if ((prev - def) * (dragVal - def) <= 0f && prev != dragVal) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onChangeNow((dragVal * 10f).roundToInt() / 10f)
                 }
         ) {
             val start = 135f
