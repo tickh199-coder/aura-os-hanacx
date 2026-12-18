@@ -619,10 +619,12 @@ class AuraAppCaptureSession {
             throw IllegalStateException("AudioRecord did not start (another app may block playback capture)")
         }
 
+        running = true
         job = scope.launch {
+          try {
             val floatBuf = FloatArray(512)   // 256 stereo frames ≈ 5 ms: small reads keep capture latency low
             val shortBuf = ShortArray(512)
-            while (isActive && rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+            while (isActive && running && rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 if (useFloat) {
                     val read = rec.read(floatBuf, 0, floatBuf.size, AudioRecord.READ_BLOCKING)
                     if (read > 0) {
@@ -646,13 +648,21 @@ class AuraAppCaptureSession {
                     }
                 }
             }
+          } finally {
+            // The AudioRecord is released HERE, on the capture thread, after its last read has returned. Releasing it
+            // from stop() while a blocking read was still in flight is what could leave the audio path broken.
+            runCatching { rec.stop() }
+            runCatching { rec.release() }
+          }
         }
     }
+
+    @Volatile private var running = false
 
     private fun pushAll(buf: FloatArray, frames: Int, sr: Int) {
         var off = 0
         var stalls = 0
-        while (off < frames && stalls < 3) {
+        while (off < frames && stalls < 3 && running) {
             val n = NativeAudioBridge.pushPcmDeck(0, buf, off, frames - off, sr)
             if (n <= 0) { stalls++; Thread.sleep(2) } else off += n
         }
@@ -669,11 +679,20 @@ class AuraAppCaptureSession {
     }
 
     fun stop() {
+        val wasRunning = running || job != null
+        running = false                       // pushAll() stops feeding the deck immediately
         job?.cancel()
         job = null
-        NativeAudioBridge.setCaptureMode(false)
-        runCatching { record?.stop(); record?.release() }
+        runCatching { record?.stop() }        // unblocks a pending read; the capture thread releases the record itself
         record = null
+        NativeAudioBridge.setCaptureMode(false)
+        if (wasRunning) {
+            // Leave the engine exactly as a fresh start: no stale live audio, no limiter/loudness state from the capture.
+            NativeAudioBridge.clearDeck(0)
+            NativeAudioBridge.clearDeck(1)
+            NativeAudioBridge.setPaused(false)
+            NativeAudioBridge.rearmDsp()
+        }
         projCallback?.let { cb -> runCatching { projection?.unregisterCallback(cb) } }
         runCatching { projection?.stop() }
         projection = null
