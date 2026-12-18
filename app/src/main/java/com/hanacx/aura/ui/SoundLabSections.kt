@@ -1262,12 +1262,12 @@ fun AutoEqImportExportDialog(
 // ---- Concert Hall: hall presets + decay (RT60) curve, formulas ported from the web build (chRt60 / chPre / chCurve) ----
 private data class HallPreset(val label: String, val mix: Float, val size: Float, val damp: Float, val early: Float, val late: Float)
 private val HALLS = listOf(
-    HallPreset("CHAMBER", 18f, 85f, 40f, 55f, 30f),
-    HallPreset("CONCERT", 30f, 120f, 32f, 50f, 42f),
-    HallPreset("GRAND", 38f, 138f, 26f, 45f, 55f),
-    HallPreset("CATHEDRAL", 46f, 150f, 20f, 30f, 72f)
+    HallPreset("CHAMBER", 18f, 75f, 40f, 55f, 30f),
+    HallPreset("CONCERT", 26f, 100f, 32f, 48f, 45f),
+    HallPreset("GRAND", 34f, 125f, 26f, 42f, 58f),
+    HallPreset("CATHEDRAL", 42f, 150f, 18f, 28f, 75f)
 )
-private fun chRt60(size: Float) = 1.0f + (size.coerceIn(65f, 150f) / 100f - 0.65f) / 0.85f * 1.6f
+private fun chRt60(size: Float) = 0.9f + (size.coerceIn(65f, 150f) / 100f - 0.65f) / 0.85f * 3.0f
 private fun chPreMs(stage: Float, size: Float) = (4f + 16f * (stage / 100f)) * minOf(1.5f, size / 100f)
 
 @Composable
@@ -1292,7 +1292,7 @@ private fun ConcertHallPanel(dsp: DspConfig, tokens: AuraThemeTokens, onUpdateDs
     val mix = dsp.roomMixPct / 100f
     val opacity = 0.25f + 0.75f * minOf(1f, mix * 2.2f)
     androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(92.dp)) {
-        val w = size.width; val h = size.height; val pad = 14.dp.toPx(); val tMax = 2.8f
+        val w = size.width; val h = size.height; val pad = 14.dp.toPx(); val tMax = 4.2f
         fun x(t: Float) = pad + (t / tMax) * (w - pad * 2)
         fun y(db: Float) = h * 0.15f + (-db / 60f) * (h * 0.68f)
         for (sec in 0..2) {

@@ -277,7 +277,24 @@ fn ln_cosh_safe(x: f64) -> f64 {
     a + (-2.0 * a).exp().ln_1p() - LN_2
 }
 
+/// Schroeder all-pass used as an input diffuser so the FDN is fed a smeared, density-rich signal (no metallic ringing).
+struct Allpass { buf: Vec<f64>, pos: usize }
+impl Allpass {
+    fn new(len: usize) -> Self { Self { buf: vec![0.0; len.max(8)], pos: 0 } }
+    #[inline(always)]
+    fn process(&mut self, x: f64, g: f64) -> f64 {
+        let d = self.buf[self.pos];
+        let y = -g * x + d;
+        self.buf[self.pos] = x + g * y;
+        self.pos += 1;
+        if self.pos >= self.buf.len() { self.pos = 0; }
+        y
+    }
+}
+
 struct HallFdn {
+    ap_l: [Allpass; 2],
+    ap_r: [Allpass; 2],
     lines: [Vec<f64>; 8],
     pos: [usize; 8],
     lens: [usize; 8],
@@ -297,7 +314,11 @@ impl HallFdn {
         let pre_len = ((fs * 0.08).round() as usize).max(64);
         let mut hp = Biquad64::default();
         hp.set(4, 130.0, 0.0, SQRT_2 * 0.5, fs);
-        Self { lines, pos: [0; 8], lens, damp_lp: [0.0; 8], pre_l: vec![0.0; pre_len], pre_r: vec![0.0; pre_len], pre_pos: 0, hp }
+        let apl = |t: f64| ((fs * t).round() as usize).max(8);
+        Self {
+            ap_l: [Allpass::new(apl(0.0032)), Allpass::new(apl(0.0047))],
+            ap_r: [Allpass::new(apl(0.0036)), Allpass::new(apl(0.0053))],
+            lines, pos: [0; 8], lens, damp_lp: [0.0; 8], pre_l: vec![0.0; pre_len], pre_r: vec![0.0; pre_len], pre_pos: 0, hp }
     }
 
     #[inline(always)]
@@ -309,14 +330,18 @@ impl HallFdn {
         let pn = self.pre_l.len();
         let pre_delay = (((0.004 + 0.016 * (p.stage_pct as f64 / 100.0)) * (p.room_size_pct as f64 / 100.0).clamp(0.65, 1.5)) * fs).round() as usize;
         let pre_tap = (self.pre_pos + pn - pre_delay.min(pn - 1)) % pn;
-        let wl = self.pre_l[pre_tap];
-        let wr = self.pre_r[pre_tap];
+        let wl0 = self.pre_l[pre_tap];
+        let wr0 = self.pre_r[pre_tap];
+        let wl1 = self.ap_l[0].process(wl0, 0.55);
+        let wl = self.ap_l[1].process(wl1, 0.55);
+        let wr1 = self.ap_r[0].process(wr0, 0.55);
+        let wr = self.ap_r[1].process(wr1, 0.55);
         self.pre_l[self.pre_pos] = hl;
         self.pre_r[self.pre_pos] = hr;
         self.pre_pos = (self.pre_pos + 1) % pn;
 
         let size = (p.room_size_pct as f64 / 100.0).clamp(0.65, 1.5);
-        let rt60 = 1.0 + (size - 0.65) / 0.85 * 1.6;
+        let rt60 = 0.9 + (size - 0.65) / 0.85 * 3.0;
         let damp = ((p.room_damping_pct as f64 - 5.0) / 75.0).clamp(0.0, 1.0);
         let damp_a = 1.0 - (-2.0 * PI * (12000.0 * (2500.0 / 12000.0_f64).powf(damp)) / fs).exp();
 
@@ -345,7 +370,7 @@ impl HallFdn {
         for i in 0..4 { y[2 * i] = (s1[i] + s1[i + 4]) * 0.35355339; y[2 * i + 1] = (s1[i] - s1[i + 4]) * 0.35355339; }
 
         for ch in 0..8 {
-            let inp = if ch % 2 == 0 { wl } else { wr } * 0.35;
+            let inp = if ch % 2 == 0 { wl } else { wr } * 0.5;
             let cap = self.lines[ch].len();
             self.lines[ch][self.pos[ch]] = y[ch] + inp;
             self.pos[ch] = (self.pos[ch] + 1) % cap;
@@ -354,8 +379,8 @@ impl HallFdn {
         let late_l = (x[0] + x[2] - x[4] + x[6]) * 0.35;
         let late_r = (x[1] - x[3] + x[5] + x[7]) * 0.35;
         let depth_n = (p.depth_pct as f64 / 100.0).clamp(0.0, 1.0);
-        let eg = mix * (p.early_ref_pct as f64 / 100.0) * 1.1 * (0.85 + depth_n * 0.3);
-        let lg = mix * (p.late_ref_pct as f64 / 100.0) * 1.1 * (0.80 + depth_n * 0.5);
+        let eg = mix * (p.early_ref_pct as f64 / 100.0) * 1.5 * (0.85 + depth_n * 0.3);
+        let lg = mix * (p.late_ref_pct as f64 / 100.0) * 2.4 * (0.80 + depth_n * 0.5);
         let bleed = (p.room_bleed_pct as f64 / 100.0).clamp(0.0, 0.6);
         let wet_l = early_l * eg + early_r * eg * bleed + late_l * lg;
         let wet_r = early_r * eg + early_l * eg * bleed + late_r * lg;
@@ -1272,5 +1297,28 @@ mod tests {
         assert!((fc / 1000.0).log2().abs() < 0.2, "peak band {fc} Hz");
         let db = best as f64 * 78.0 - 84.0;
         assert!((db + 20.0).abs() < 2.5, "reads {db} dB");
+    }
+
+    #[test]
+    fn hall_tail_grows_with_size_and_stays_stable() {
+        fn tail(size: f32) -> (f64, f64) {
+            let mut h = HallFdn::new(FS);
+            let mut p = HanacxDspParams::default();
+            p.room_mix_pct = 40.0; p.room_size_pct = size; p.room_damping_pct = 20.0;
+            p.early_ref_pct = 40.0; p.late_ref_pct = 70.0; p.stage_pct = 50.0; p.depth_pct = 50.0;
+            let (mut e_mid, mut e_end) = (0.0, 0.0);
+            for i in 0..(FS as usize * 6) {
+                let x = if i == 0 { 1.0 } else { 0.0 };
+                let (l, r) = h.process(x, x, &p, FS);
+                assert!(l.is_finite() && r.is_finite() && l.abs() < 8.0 && r.abs() < 8.0, "unstable at {i}");
+                if i > FS as usize && i < FS as usize * 2 { e_mid += l * l + r * r; }
+                if i > FS as usize * 5 { e_end += l * l + r * r; }
+            }
+            (e_mid, e_end)
+        }
+        let (small_mid, _) = tail(70.0);
+        let (big_mid, big_end) = tail(150.0);
+        assert!(big_mid > small_mid * 2.0, "cathedral tail at 1-2 s must be far stronger: {big_mid} vs {small_mid}");
+        assert!(big_end < big_mid, "tail must decay");
     }
 }
