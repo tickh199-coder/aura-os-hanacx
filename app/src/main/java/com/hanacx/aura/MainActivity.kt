@@ -893,8 +893,6 @@ fun CaptureScreen(
                         }
                     }
                     LiveSignalMeterBar(levelDb = inputLevelDb, tokens = tokens, label = "CAPTURE INPUT LEVEL")
-                    DspSliderRow("ระดับเสียงหลังปรับแต่ง", trimDb, -12f, 12f, " dB", tokens, onTrimChange)
-                    Text("ใช้กับทั้งเสียงที่แต่งแล้วและเสียงต้นฉบับ ความดังจึงเท่ากันตอนสลับเทียบ", color = tokens.textMuted, fontSize = 10.sp)
                     val segShape = RoundedCornerShape(14.dp)
                     Row(Modifier.fillMaxWidth().clip(segShape).background(tokens.hairline).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         listOf(false to "เสียงที่แต่งแล้ว", true to "เสียงต้นฉบับ").forEach { (v, l) ->

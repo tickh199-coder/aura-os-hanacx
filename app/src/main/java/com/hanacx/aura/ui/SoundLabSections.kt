@@ -999,7 +999,23 @@ private fun NeuralStemAndHardwareSection(
     alpha: Float,
     onUpdateDsp: (DspConfig) -> Unit
 ) {
-    ProCard("4-Stem Matrix Mixer (Mute / Solo / Band Split)", "แยกจัดการเสียงร้อง กลอง เบส และสเตอริโอไซด์แบบเรียลไทม์", tokens, alpha) {
+    ProCard(
+        "4-Stem Matrix Mixer (Mute / Solo / Band Split)", "แยกจัดการเสียงร้อง กลอง เบส และสเตอริโอไซด์แบบเรียลไทม์", tokens, alpha,
+        action = {
+            val changed = dsp.stems != DspConfig().stems
+            Row(
+                Modifier.clip(RoundedCornerShape(10.dp))
+                    .background(if (changed) tokens.accent.copy(alpha = 0.16f) else tokens.elevated)
+                    .border(1.dp, if (changed) tokens.accent else tokens.hairline, RoundedCornerShape(10.dp))
+                    .clickable { onUpdateDsp(dsp.copy(stems = DspConfig().stems)) }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Icons.Rounded.RestartAlt, null, tint = if (changed) tokens.accent else tokens.textMuted, modifier = Modifier.size(14.dp))
+                Text("ค่าเริ่มต้น", color = if (changed) tokens.accent else tokens.textMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    ) {
         val bandSub = listOf("Center 220–4k Hz", "Air/Hat >4 kHz", "Sub/Bass <220 Hz", "Stereo Side 220–4k")
         val bandEnergy = listOf(telemetry.midE, telemetry.highE, telemetry.bassE, (telemetry.midE + telemetry.highE) * 0.5f)
         dsp.stems.forEachIndexed { idx, s ->
@@ -1109,9 +1125,16 @@ private fun NeuralStemAndHardwareSection(
 }
 
 @Composable
-fun ProCard(title: String, subtitle: String?, tokens: AuraThemeTokens, alpha: Float, content: @Composable ColumnScope.() -> Unit) {
+fun ProCard(
+    title: String, subtitle: String?, tokens: AuraThemeTokens, alpha: Float,
+    action: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
     AuraGlassCard(tokens = tokens, alpha = alpha, paddingValues = PaddingValues(15.dp)) {
-        AuraSectionTitle(title, subtitle, tokens)
+        Box(Modifier.fillMaxWidth()) {
+            Box(Modifier.padding(end = if (action != null) 92.dp else 0.dp)) { AuraSectionTitle(title, subtitle, tokens) }
+            if (action != null) Box(Modifier.align(Alignment.TopEnd)) { action() }
+        }
         content()
     }
 }
