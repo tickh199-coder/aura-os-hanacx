@@ -44,6 +44,21 @@ object AuraPresetStorage {
         return next
     }
 
+    /** Last-used tuning: restored on launch so a process kill / reinstall of the UI never resets the user's settings. */
+    fun saveSession(context: Context, dsp: DspConfig, presetName: String) {
+        runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putString("session_dsp_v1", encodeDspConfig(dsp).toString())
+                .putString("session_preset_v1", presetName).apply()
+        }
+    }
+
+    fun loadSession(context: Context): Pair<DspConfig, String>? = runCatching {
+        val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = sp.getString("session_dsp_v1", null) ?: return null
+        decodeDspConfig(JSONObject(raw)) to (sp.getString("session_preset_v1", "Studio Reference") ?: "Studio Reference")
+    }.getOrNull()
+
     fun deleteUserPreset(context: Context, name: String): List<AuraPreset> {
         val next = loadUserPresets(context).filterNot { it.name == name }
         val arr = JSONArray()

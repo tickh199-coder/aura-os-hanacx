@@ -1427,6 +1427,8 @@ private fun NeuralInsightCard(
     val spec by rememberUpdatedState(spectrum64)
     val dspNow by rememberUpdatedState(dsp)
     val playingNow by rememberUpdatedState(isPlaying)
+    val ictx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) { NeuralAssist.load(ictx) }
     var kind by remember { mutableStateOf(InsightKind.IDLE) }
     val dev = remember { mutableStateListOf(0f, 0f, 0f, 0f, 0f) }   // dB vs overall: sib, mud, vocal, bass, air
     var appliedMsg by remember { mutableStateOf<String?>(null) }
@@ -1441,7 +1443,7 @@ private fun NeuralInsightCard(
         while (true) {
             kotlinx.coroutines.delay(300)
             val s = spec
-            if (!playingNow || s.size < 64) { kind = InsightKind.IDLE; hold.fill(0); for (i in 0 until 5) dev[i] = 0f; continue }
+            if (!playingNow || !NeuralAssist.on.value || s.size < 64) { kind = InsightKind.IDLE; hold.fill(0); for (i in 0 until 5) dev[i] = 0f; continue }
             val all = s.take(64).average().toFloat()
             if (all < 0.04f) { kind = InsightKind.IDLE; hold.fill(0); continue }
             val raw = floatArrayOf(
@@ -1466,7 +1468,7 @@ private fun NeuralInsightCard(
         }
     }
     val (badge, text, action) = when (kind) {
-        InsightKind.IDLE -> Triple("STANDBY", "รอรับสัญญาณเสียง — กดเล่นเพลงหรือเปิดวิทยุเพื่อให้ Neural Observer วิเคราะห์", null)
+        InsightKind.IDLE -> Triple("STANDBY", if (NeuralAssist.on.value) "รอรับสัญญาณเสียง — กดเล่นเพลงหรือเปิดวิทยุเพื่อให้ Neural Observer วิเคราะห์" else "Assist ปิดอยู่ — เปิดสวิตช์ Assist ใน Neural Observer เพื่อรับคำแนะนำ", null)
         InsightKind.OK -> Triple("BALANCED", appliedMsg ?: "สมดุลสเปกตรัมอยู่ในเกณฑ์ดี — ไม่พบเสียงเสียดหู", null)
         InsightKind.SIB -> Triple("SUGGESTION", "ซิบิลแลนซ์สูง (ย่าน 5–9 kHz เด่นกว่าภาพรวม ${"%+.0f".format(dev[0])} dB) — แนะนำเปิด De-esser 5.0 dB", "เปิด De-esser 5.0 dB")
         InsightKind.MUD -> Triple("SUGGESTION", "ย่าน Low-Mid หนาแน่น (150–500 Hz เด่นกว่าภาพรวม ${"%+.0f".format(dev[1])} dB) — แนะนำเพิ่ม Mud Cut 3.0 dB", "เพิ่ม Mud Cut 3.0 dB")
@@ -1809,6 +1811,21 @@ private fun CrossfeedCard(dsp: DspConfig, tokens: AuraThemeTokens, alpha: Float,
 }
 
 
+/** Master switch for Neural Insight hints (persisted). Off = no analysis, no suggestions. */
+object NeuralAssist {
+    val on = mutableStateOf(true)
+    private var loaded = false
+    fun load(ctx: android.content.Context) {
+        if (loaded) return
+        loaded = true
+        on.value = ctx.getSharedPreferences("hx_diag", 0).getBoolean("assist", true)
+    }
+    fun set(ctx: android.content.Context, v: Boolean) {
+        on.value = v
+        ctx.getSharedPreferences("hx_diag", 0).edit().putBoolean("assist", v).apply()
+    }
+}
+
 /** Neural Observer: 8 read-only gauges derived from the live spectrum and telemetry (no PCM is touched). */
 @Composable
 private fun NeuralObserverCard(
@@ -1816,7 +1833,9 @@ private fun NeuralObserverCard(
 ) {
     val spec by rememberUpdatedState(spectrum64)
     val tel by rememberUpdatedState(telemetry)
-    var assist by remember { mutableStateOf(true) }
+    val actx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) { NeuralAssist.load(actx) }
+    val assist by NeuralAssist.on
     val labels = listOf("Tonal Attention", "Temporal Novelty", "Temporal Persistence", "Competition Selectivity",
         "Stereo Asymmetry", "Noise Attention", "Band Sensitivity", "Evidence Strength")
     var vals by remember { mutableStateOf(FloatArray(8)) }
@@ -1851,7 +1870,7 @@ private fun NeuralObserverCard(
             Text("Assist: ${if (assist) "PERMITTED" else "OFF"}", color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
             Box(
                 Modifier.clip(RoundedCornerShape(8.dp)).background(if (assist) tokens.accent else tokens.hairline)
-                    .clickable { assist = !assist }.padding(horizontal = 12.dp, vertical = 6.dp)
+                    .clickable { NeuralAssist.set(actx, !assist) }.padding(horizontal = 12.dp, vertical = 6.dp)
             ) { Text(if (assist) "ON" else "OFF", color = if (assist) tokens.accentFg else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
         }
         labels.forEachIndexed { i, lbl ->

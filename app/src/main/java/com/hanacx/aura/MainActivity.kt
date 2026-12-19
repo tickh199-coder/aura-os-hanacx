@@ -133,8 +133,9 @@ fun AuraRootApp(hwSr: Int = 48000) {
             var analyzerMode by remember { mutableStateOf(AnalyzerViewMode.RTA_PEQ) }
             var settingsSub by remember { mutableStateOf<SettingsSubPage?>(null) }
 
-            var dsp by remember { mutableStateOf(DspConfig()) }
-            var activePreset by remember { mutableStateOf("Studio Reference") }
+            val restored = remember { AuraPresetStorage.loadSession(ctx) }
+            var dsp by remember { mutableStateOf(restored?.first ?: DspConfig()) }
+            var activePreset by remember { mutableStateOf(restored?.second ?: "Studio Reference") }
             var clearFxOnPreset by remember { mutableStateOf(true) }
             var userPresets by remember { mutableStateOf(AuraPresetStorage.loadUserPresets(ctx)) }
             var graphLocked by remember { mutableStateOf(false) }
@@ -195,6 +196,16 @@ fun AuraRootApp(hwSr: Int = 48000) {
             }
             LaunchedEffect(effectiveDsp) {
                 NativeAudioBridge.updateDspVector(effectiveDsp.toNativeVector())
+            }
+            // Auto-save the tuning (debounced) so settings survive the process being killed.
+            LaunchedEffect(dsp, activePreset) {
+                kotlinx.coroutines.delay(700)
+                AuraPresetStorage.saveSession(ctx, dsp, activePreset)
+            }
+            // System-effect mode: mirror the tuning into other apps' audio sessions (debounced).
+            LaunchedEffect(effectiveDsp) {
+                kotlinx.coroutines.delay(90)
+                SystemEffectHost.update(effectiveDsp)
             }
 
             LaunchedEffect(tracks) { LibraryStore.save(ctx, tracks) }
@@ -614,6 +625,16 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                     },
                                     onOpenAutoEq = { showAutoEqDialog = true },
                                     onClearImages = { AuraImageKind.entries.forEach { AuraImages.clear(ctx, it) } },
+                                    onSystemEffect = { on ->
+                                        if (on) {
+                                            SystemEffectHost.start(ctx)
+                                            SystemEffectHost.update(effectiveDsp)
+                                            startFgService("System Effect Mode", "EQ ระดับระบบสำหรับแอปอื่น")
+                                        } else {
+                                            SystemEffectHost.stop()
+                                            if (!isPlaying) ctx.startService(Intent(ctx, AuraForegroundService::class.java).setAction(AuraForegroundService.ACTION_STOP))
+                                        }
+                                    },
                                     diag = DiagInput(
                                         routeInfo = routeInfo, telemetry = telemetry, dsp = dsp, isPlaying = isPlaying,
                                         source = when {
@@ -1034,6 +1055,7 @@ fun SettingsScreen(
     onTestSignal: (Int) -> Unit = {},
     onOpenAutoEq: () -> Unit = {},
     onClearImages: () -> Unit = {},
+    onSystemEffect: (Boolean) -> Unit = {},
     diag: DiagInput? = null
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
@@ -1106,6 +1128,9 @@ fun SettingsScreen(
 
             when (subPage) {
                 SettingsSubPage.AUDIO -> {
+                item {
+                    SystemEffectCard(tokens, panelAlpha, onSystemEffect)
+                }
                 item {
                     ProCard("Test Signal Generators", "แหล่งกำเนิดเสียงสำหรับวัดและทดสอบระบบ ผ่าน DSP และ Limiter เส้นทางเดียวกับเพลง", tokens, panelAlpha) {
                         val gens = listOf(
