@@ -177,8 +177,14 @@ fun AuraRootApp(hwSr: Int = 48000) {
                 permLauncher.launch(perms.toTypedArray())
             }
 
-            val effectiveDsp = remember(dsp, abHolding, abLoudnessMatch, abLockedDeltaDb) {
-                if (!abHolding) dsp
+            // App-audio capture: the source app keeps playing its own copy, and our delayed copy comb-filters against it,
+            // which thins the low end. Compensate automatically with a bass lift (kept on top of the user's own setting, capped at +12 dB).
+            val captureComp = captureActive && captureMode == ExternalCaptureMode.APP_AUDIO
+            val effectiveDsp = remember(dsp, abHolding, abLoudnessMatch, abLockedDeltaDb, captureComp) {
+                if (!abHolding) {
+                    if (captureComp) dsp.copy(bassDb = (dsp.bassDb + 8f).coerceAtMost(12f).coerceAtLeast(dsp.bassDb))
+                    else dsp
+                }
                 else dsp.copy(
                     bypass = true,
                     monitorGainDb = if (abLoudnessMatch) (dsp.monitorGainDb + abLockedDeltaDb).coerceIn(-12f, 6f) else dsp.monitorGainDb
