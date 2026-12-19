@@ -186,17 +186,7 @@ fun SoundLabScreen(
                                 abDeltaDb = telemetry.abLoudnessDeltaDb
                             )
 
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(Modifier.weight(1f)) { AuraRotaryKnob("Bass", dsp.bassDb, -12f, 12f, 0f, " dB", "${dsp.bassFreq.toInt()} Hz", tokens) { onUpdateDsp(dsp.copy(bassDb = it)) } }
-                                Box(Modifier.weight(1f)) { AuraRotaryKnob("Vocal Clarity", dsp.clarityDb, 0f, 9f, 0f, " dB", "2.8 kHz", tokens) { onUpdateDsp(dsp.copy(clarityDb = it)) } }
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(Modifier.weight(1f)) { AuraRotaryKnob("Stereo Width", dsp.widthPct, 0f, 200f, 100f, "%", "M/S", tokens) { onUpdateDsp(dsp.copy(widthPct = it)) } }
-                                Box(Modifier.weight(1f)) { AuraRotaryKnob("Room Mix", dsp.roomMixPct, 0f, 100f, 0f, "%", "Hall IR", tokens) { onUpdateDsp(dsp.copy(roomMixPct = it)) } }
-                            }
-                            Collapsible("ปุ่มหมุนเพิ่มเติม · More knobs", tokens, alpha) {
-                                QuickKnobs(dsp, tokens, alpha, onUpdateDsp)
-                            }
+                            MainKnobGrid(dsp, tokens, onUpdateDsp)
                         }
 
                         LabMode.TONE -> {
@@ -1812,5 +1802,49 @@ private fun NeuralObserverCard(
             }
         }
         Text("Worker: ${if (isPlaying) "ทำงาน (ขนาน)" else "ว่าง"} • ค่าเป็นดัชนีประมาณจากสัญญาณจริง ไม่ใช่โมเดล neural", color = tokens.textMuted, fontSize = 10.sp)
+    }
+}
+
+
+// ---- 10 main rotary knobs: every one shows its real filter shape / amount and a plain-language effect line ----
+
+private fun xHz(x: Float) = 20f * Math.pow(1000.0, x.toDouble()).toFloat()          // 20 Hz .. 20 kHz, log axis
+private fun octDist(f: Float, fc: Float) = (kotlin.math.ln(f / fc) / kotlin.math.ln(2f))
+private fun bellDb(x: Float, fc: Float, g: Float, oct: Float): Float { val d = octDist(xHz(x), fc) / oct; return g * kotlin.math.exp(-d * d) }
+private fun lowShelfDb(x: Float, fc: Float, g: Float): Float = g / (1f + kotlin.math.exp(octDist(xHz(x), fc) * 3f))
+private fun highShelfDb(x: Float, fc: Float, g: Float): Float = g / (1f + kotlin.math.exp(-octDist(xHz(x), fc) * 3f))
+
+@Composable
+private fun MainKnobGrid(dsp: DspConfig, tokens: AuraThemeTokens, onUpdate: (DspConfig) -> Unit) {
+    fun db(v: Float, up: String, down: String) = if (kotlin.math.abs(v) < 0.5f) "" else if (v > 0) up else down
+    val ceilDef = DspConfig().limiterCeilDb
+    val cells: List<@Composable () -> Unit> = listOf(
+        { AuraRotaryKnob("Bass", dsp.bassDb, -12f, 12f, 0f, " dB", "${dsp.bassFreq.toInt()} Hz", tokens,
+            curve = { x -> lowShelfDb(x, dsp.bassFreq, dsp.bassDb) }, fx = db(dsp.bassDb, "เบสหนักแน่นขึ้น", "เบสเบาบางลง")) { onUpdate(dsp.copy(bassDb = it)) } },
+        { AuraRotaryKnob("Vocal Clarity", dsp.clarityDb, -6f, 9f, 0f, " dB", "2.8 kHz", tokens,
+            curve = { x -> bellDb(x, 2800f, dsp.clarityDb, 1.0f) }, fx = db(dsp.clarityDb, "เสียงร้องชัดขึ้น", "เสียงร้องนุ่มถอยหลัง")) { onUpdate(dsp.copy(clarityDb = it)) } },
+        { AuraRotaryKnob("Mid", dsp.midDb, -12f, 12f, 0f, " dB", "1 kHz • Body", tokens,
+            curve = { x -> bellDb(x, 1000f, dsp.midDb, 1.2f) }, fx = db(dsp.midDb, "เสียงกลางเด่นเต็ม", "เสียงกลางโปร่งขึ้น")) { onUpdate(dsp.copy(midDb = it)) } },
+        { AuraRotaryKnob("Treble", dsp.trebleDb, -12f, 12f, 0f, " dB", "10 kHz • Shelf", tokens,
+            curve = { x -> highShelfDb(x, 10000f, dsp.trebleDb) }, fx = db(dsp.trebleDb, "แหลมสว่างพราว", "แหลมนุ่มลง")) { onUpdate(dsp.copy(trebleDb = it)) } },
+        { AuraRotaryKnob("Mud Cut", dsp.mudCutDb, 0f, 12f, 0f, " dB", "280 Hz • ตัดอื้อ", tokens,
+            curve = { x -> bellDb(x, 280f, -dsp.mudCutDb, 0.9f) }, fx = if (dsp.mudCutDb > 0.5f) "ลดเสียงอื้อ ใสขึ้น" else "") { onUpdate(dsp.copy(mudCutDb = it)) } },
+        { AuraRotaryKnob("Stereo Width", dsp.widthPct, 0f, 200f, 100f, "%", "M/S", tokens,
+            fx = if (dsp.widthPct > 105f) "เวทีกว้างขึ้น" else if (dsp.widthPct < 95f) "แคบลง → โมโน" else "") { onUpdate(dsp.copy(widthPct = it)) } },
+        { AuraRotaryKnob("Room Mix", dsp.roomMixPct, 0f, 100f, 0f, "%", "Hall IR", tokens,
+            fx = if (dsp.roomMixPct > 3f) "ก้องห้องคอนเสิร์ต" else "") { onUpdate(dsp.copy(roomMixPct = it)) } },
+        { AuraRotaryKnob("Warmth", dsp.exciterWarmthPct, 0f, 100f, 0f, "%", "Tube", tokens,
+            fx = if (dsp.exciterWarmthPct > 3f) "อุ่นแบบหลอดสูญญากาศ" else "") { onUpdate(dsp.copy(exciterWarmthPct = it)) } },
+        { AuraRotaryKnob("Air", dsp.airPct, 0f, 100f, 0f, "%", "5 kHz+ • Sparkle", tokens,
+            fx = if (dsp.airPct > 3f) "ประกายสูงโปร่งใส" else "") { onUpdate(dsp.copy(airPct = it)) } },
+        { AuraRotaryKnob("Ceiling", dsp.limiterCeilDb, -6f, 0f, ceilDef, " dB", "Limiter", tokens,
+            fx = if (dsp.limiterCeilDb < ceilDef - 0.3f) "จำกัดพีคที่ ${"%.1f".format(dsp.limiterCeilDb)} dB" else "") { onUpdate(dsp.copy(limiterCeilDb = it)) } }
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        cells.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { c -> Box(Modifier.weight(1f)) { c() } }
+            }
+        }
     }
 }

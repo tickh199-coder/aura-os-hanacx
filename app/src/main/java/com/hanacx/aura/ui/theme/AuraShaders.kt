@@ -560,7 +560,9 @@ fun AuraPillSwitch(checked: Boolean, tokens: AuraThemeTokens, onChange: (Boolean
 @Composable
 fun AuraRotaryKnob(
     label: String, value: Float, min: Float, max: Float, def: Float, unit: String,
-    sub: String, tokens: AuraThemeTokens, onChange: (Float) -> Unit
+    sub: String, tokens: AuraThemeTokens,
+    curve: ((Float) -> Float)? = null, fx: String = "",
+    onChange: (Float) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     // pointerInput blocks are keyed on min/max only: always go through the latest value/onChange, otherwise a drag
@@ -643,6 +645,39 @@ fun AuraRotaryKnob(
             Text(unit.trim(), color = tokens.accent.copy(alpha = 0.8f), fontSize = 11.sp, modifier = Modifier.padding(start = 3.dp, bottom = 2.dp))
         }
         Text(sub, color = tokens.textSecondary, fontSize = 12.sp, maxLines = 1)
+        Spacer(Modifier.height(6.dp))
+        // Live "what does this do" strip: the real filter shape for tone knobs, a centred amount bar for the rest.
+        Canvas(Modifier.fillMaxWidth().height(30.dp)) {
+            val w = size.width; val h = size.height; val mid = h / 2f
+            drawRoundRect(Color.White.copy(alpha = 0.04f), size = Size(w, h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()))
+            if (curve != null) {
+                drawLine(Color.White.copy(alpha = 0.10f), Offset(0f, mid), Offset(w, mid), 1.dp.toPx())
+                val path = androidx.compose.ui.graphics.Path()
+                val fill = androidx.compose.ui.graphics.Path()
+                val n = 48
+                for (i in 0..n) {
+                    val x = i / n.toFloat()
+                    val y = mid - (curve(x).coerceIn(-14f, 14f) / 14f) * (mid - 3.dp.toPx())
+                    if (i == 0) { path.moveTo(0f, y); fill.moveTo(0f, mid); fill.lineTo(0f, y) } else { path.lineTo(x * w, y); fill.lineTo(x * w, y) }
+                }
+                fill.lineTo(w, mid); fill.close()
+                drawPath(fill, tokens.accent.copy(alpha = if (active) 0.28f else 0.10f))
+                drawPath(path, if (active) tokens.accent else tokens.textMuted, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round))
+            } else {
+                val bh = 6.dp.toPx(); val top = mid - bh / 2f; val pad = 8.dp.toPx(); val tw = w - pad * 2f
+                drawRoundRect(tokens.strong.copy(alpha = 0.45f), Offset(pad, top), Size(tw, bh), androidx.compose.ui.geometry.CornerRadius(bh / 2f))
+                val x0 = pad + tw * zeroNorm; val x1 = pad + tw * norm
+                if (abs(x1 - x0) > 0.5f) {
+                    drawRoundRect(tokens.accent.copy(alpha = 0.30f), Offset(min(x0, x1), top - 2.dp.toPx()), Size(abs(x1 - x0), bh + 4.dp.toPx()), androidx.compose.ui.geometry.CornerRadius(bh))
+                    drawRoundRect(tokens.accent, Offset(min(x0, x1), top), Size(abs(x1 - x0), bh), androidx.compose.ui.geometry.CornerRadius(bh / 2f))
+                }
+                drawCircle(Color.White, 4.dp.toPx(), Offset(x1, mid))
+            }
+        }
+        if (fx.isNotEmpty()) {
+            Spacer(Modifier.height(3.dp))
+            Text(fx, color = if (active) tokens.accent else tokens.textMuted, fontSize = 11.sp, maxLines = 1, fontWeight = FontWeight.Medium)
+        }
     }
 }
 

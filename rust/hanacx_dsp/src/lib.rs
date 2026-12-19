@@ -672,7 +672,7 @@ impl HanacxEngine {
         let vb_bi = (p.vbass_warmth_pct as f64 / 100.0) * 0.9;
         let vb_bt = vb_bi.tanh();
 
-        let air_g = (p.air_pct as f64 / 100.0) * 1.2;
+        let air_g = (p.air_pct as f64 / 100.0) * 1.8;
         let air_a = 1.0 - (-2.0 * PI * 5000.0 / fs).exp();
 
         let glue_on = p.glue_pct > 0.5;
