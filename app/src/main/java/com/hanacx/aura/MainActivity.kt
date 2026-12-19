@@ -59,6 +59,8 @@ class MainActivity : ComponentActivity() {
         val am = getSystemService(AudioManager::class.java)
         val hwSr = am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
         I18n.init(applicationContext)
+        DiagLog.install(applicationContext)
+        DiagLog.log("APP", "onCreate (rotation-safe config) SDK ${android.os.Build.VERSION.SDK_INT}")
         NativeAudioBridge.startEngine(hwSr)
         ImpulseResponseStore.scope.launch { ImpulseResponseStore.init(applicationContext) }
         setContent { AuraRootApp(hwSr) }
@@ -80,7 +82,8 @@ enum class SettingsSubPage(val title: String, val desc: String) {
     AUDIO("Audio Output & Generators", "Buffer size, Sample rate, แหล่งกำเนิดเสียงทดสอบ (Pink Noise / Sine Sweep / 1 kHz) และสถานะ Oboe จริง"),
     VISUALS("Theme & Appearance", "เปลี่ยน 5 ธีมวัสดุฮาร์ดแวร์, สีเน้นอิสระ, Dot-Matrix, รูปพื้นหลัง และรูปปกเพลง"),
     MATRIX("Connection Matrix", "ตรวจสอบสถานะการเชื่อมต่อโค้ดจริง: เชื่อมต่อแล้ว, มีโครงสร้าง, ต้องยืนยัน, แนวคิด"),
-    ABOUT("About HANAC-X", "สถาปัตยกรรมระบบเสียง, ส่งออก/นำเข้า AutoEQ และ JSON Config และล้างรูปภาพที่อัปโหลด")
+    ABOUT("About HANAC-X", "สถาปัตยกรรมระบบเสียง, ส่งออก/นำเข้า AutoEQ และ JSON Config และล้างรูปภาพที่อัปโหลด"),
+    DIAG("Diagnostics & Notes · ตรวจระบบ", "ตรวจเส้นทางเสียง ตัวจับเสียง UI/ความลื่นไหล การเล่น + สมุดบันทึกอาการ และปุ่มคัดลอกรายงานให้ Claude อ่าน")
 }
 
 @Composable
@@ -274,6 +277,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                 if (idx !in list.indices) { isPlaying = false; return }
                 appCapture.stop(); captureActive = false
                 activeIdx = idx; activeRadio = null; isPlaying = true
+                DiagLog.log("PLAY", "track #$idx ${list[idx].title} (${list[idx].format})")
                 TrackArt.current = list[idx].uri
                 PlayClock.restart(++playToken)
                 streamer.playUri(list[idx].uri, deck = 0, onEnded = { playTrackAt(nextIndex(idx, false)) })   // auto-next
@@ -314,6 +318,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                     ProjectionHub.listener = { proj, err ->
                         if (proj == null) {
                             captureError = err ?: "ไม่สามารถเปิด MediaProjection ได้"
+                            DiagLog.log("CAPTURE", "projection failed: ${captureError}")
                             captureActive = false
                             isPlaying = false
                         } else {
@@ -321,12 +326,14 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                 proj = proj,
                                 sampleRate = hwSr,
                                 onStoppedExternally = {
+                                    DiagLog.log("CAPTURE", "stopped externally")
                                     captureActive = false
                                     isPlaying = false
                                     ctx.startService(Intent(ctx, AuraForegroundService::class.java)
                                         .setAction(AuraForegroundService.ACTION_CLEAR_CAPTURE))
                                 },
                                 onError = { msg ->
+                                    DiagLog.log("CAPTURE", "error: $msg")
                                     captureError = msg
                                     captureActive = false
                                     isPlaying = false
@@ -334,6 +341,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                             )
                             captureActive = true
                             isPlaying = true
+                            DiagLog.log("CAPTURE", "app capture started @${hwSr}Hz")
                         }
                     }
                     val i = Intent(ctx, AuraForegroundService::class.java).apply {
@@ -476,6 +484,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                             ExploreSubTab.RADIO -> RadioScreen(activeRadio?.url, tokens, panelAlpha) { st ->
                                                 appCapture.stop(); captureActive = false
                                                 activeRadio = st; activeIdx = -1; isPlaying = true
+                                                DiagLog.log("PLAY", "radio ${st.name} ${st.codec} ${st.bitrate}kbps")
                                                 TrackArt.current = null
                                                 streamer.playUrl(st.url)
                                                 startFgService(st.name, "LIVE RADIO")
@@ -522,6 +531,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                                     }
                                                 },
                                                 onStop = {
+                                                    DiagLog.log("CAPTURE", "stopped by user")
                                                     appCapture.stop()
                                                     captureActive = false
                                                     isPlaying = false
@@ -603,7 +613,19 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                         else { activeRadio = null; activeIdx = -1; streamer.playTestSignal(k, hwSr); isPlaying = true }
                                     },
                                     onOpenAutoEq = { showAutoEqDialog = true },
-                                    onClearImages = { AuraImageKind.entries.forEach { AuraImages.clear(ctx, it) } }
+                                    onClearImages = { AuraImageKind.entries.forEach { AuraImages.clear(ctx, it) } },
+                                    diag = DiagInput(
+                                        routeInfo = routeInfo, telemetry = telemetry, dsp = dsp, isPlaying = isPlaying,
+                                        source = when {
+                                            captureActive -> "capture"
+                                            activeRadio != null -> "radio:${activeRadio?.name}"
+                                            activeIdx >= 0 -> "library:${tracks.getOrNull(activeIdx)?.title} (${tracks.getOrNull(activeIdx)?.format})"
+                                            testSignal != 0 -> "test-signal"
+                                            else -> "none"
+                                        },
+                                        captureActive = captureActive, captureMode = captureMode.name,
+                                        captureLevelDb = captureLevelDb, testSignal = testSignal
+                                    )
                                 )
                             }
                         }
@@ -1011,7 +1033,8 @@ fun SettingsScreen(
     testSignal: Int = 0,
     onTestSignal: (Int) -> Unit = {},
     onOpenAutoEq: () -> Unit = {},
-    onClearImages: () -> Unit = {}
+    onClearImages: () -> Unit = {},
+    diag: DiagInput? = null
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
         if (subPage == null) {
@@ -1042,6 +1065,7 @@ fun SettingsScreen(
                     SettingsSubPage.VISUALS -> Icons.Rounded.Palette
                     SettingsSubPage.MATRIX -> Icons.Rounded.Hub
                     SettingsSubPage.ABOUT -> Icons.Rounded.Memory
+                    SettingsSubPage.DIAG -> Icons.Rounded.BugReport
                 }
                 AuraGlassCard(
                     tokens = tokens,
@@ -1166,6 +1190,9 @@ fun SettingsScreen(
                     }
                 }
 
+                SettingsSubPage.DIAG -> {
+                    item { if (diag != null) DiagnosticsPage(diag, tokens, panelAlpha) }
+                }
                 SettingsSubPage.ABOUT -> {
                     item {
                         ProCard("AURA OS // HANAC-X", "สถาปัตยกรรม 3 ภาษา: Kotlin Jetpack Compose + C++26 Oboe + Rust 64-bit DSP", tokens, panelAlpha) {
