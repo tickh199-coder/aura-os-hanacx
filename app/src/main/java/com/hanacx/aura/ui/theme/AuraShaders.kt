@@ -513,6 +513,42 @@ fun DualNeedleVuMeter(lDb: Float, rDb: Float, corr: Float, tokens: AuraThemeToke
     }
 }
 
+/**
+ * Shared meter bar. The value is spring-smoothed per frame and read only in the draw phase, so a 4–8 Hz telemetry
+ * feed still looks fluid (no stepping, no recomposition per frame). Rounded track, glowing gradient fill, bright head.
+ */
+@Composable
+fun AuraMeterBar(
+    value: Float, tokens: AuraThemeTokens, modifier: Modifier = Modifier,
+    height: androidx.compose.ui.unit.Dp = 8.dp, bipolar: Boolean = false,
+    color: Color = tokens.accent, stiffness: Float = 180f
+) {
+    val v by animateFloatAsState(
+        value.coerceIn(if (bipolar) -1f else 0f, 1f),
+        spring(dampingRatio = 1f, stiffness = stiffness), label = "meterBar"
+    )
+    Canvas(modifier.height(height)) {
+        val h = size.height; val w = size.width
+        val r = CornerRadius(h / 2f)
+        drawRoundRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.40f), tokens.strong.copy(alpha = 0.30f))), cornerRadius = r)
+        val x0 = if (bipolar) w / 2f else 0f
+        val x1 = if (bipolar) w / 2f + v * w / 2f else v * w
+        val left = min(x0, x1); val len = abs(x1 - x0)
+        if (len > 0.5f) {
+            val bw = max(len, h * 0.9f)
+            val bl = if (bipolar && x1 < x0) x0 - bw else left
+            drawRoundRect(color.copy(alpha = 0.28f), Offset(bl - 1.5.dp.toPx(), -1.5.dp.toPx()), Size(bw + 3.dp.toPx(), h + 3.dp.toPx()), CornerRadius(h / 2f + 1.5.dp.toPx()))
+            drawRoundRect(
+                Brush.horizontalGradient(listOf(color.copy(alpha = 0.55f), color), bl, bl + bw),
+                Offset(bl, 0f), Size(bw, h), r
+            )
+            drawRoundRect(Color.White.copy(alpha = 0.22f), Offset(bl + h * 0.4f, h * 0.18f), Size((bw - h * 0.8f).coerceAtLeast(0f), h * 0.22f), CornerRadius(h * 0.11f))
+            if (len > h * 1.4f) drawCircle(Color.White.copy(alpha = 0.92f), h * 0.26f, Offset(if (x1 >= x0) bl + bw - h * 0.5f else bl + h * 0.5f, h / 2f))
+        }
+        if (bipolar) drawLine(Color.White.copy(alpha = 0.45f), Offset(w / 2f, -1.dp.toPx()), Offset(w / 2f, h + 1.dp.toPx()), 1.2.dp.toPx())
+    }
+}
+
 @Composable
 fun ProGainReductionBar(
     label: String,
@@ -533,12 +569,7 @@ fun ProGainReductionBar(
                 fontWeight = FontWeight.Bold
             )
         }
-        Box(
-            Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)).background(tokens.canvasBg)
-                .border(0.5.dp, tokens.hairline, RoundedCornerShape(4.dp))
-        ) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(norm).background(warnColor))
-        }
+        AuraMeterBar(norm, tokens, Modifier.fillMaxWidth(), 8.dp, color = warnColor)
     }
 }
 
@@ -689,15 +720,7 @@ fun LiveSignalMeterBar(levelDb: Float, tokens: AuraThemeTokens, label: String = 
             Text(label, color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Medium)
             Text(if (levelDb > -59f) "%.1f dBFS".format(levelDb) else "SILENT", color = tokens.accent, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
-        Box(
-            Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(tokens.canvasBg)
-                .border(0.5.dp, tokens.hairline, RoundedCornerShape(4.dp))
-        ) {
-            Box(
-                Modifier.fillMaxHeight().fillMaxWidth(norm)
-                    .background(if (norm > 0.9f) Color(0xFFE5484D) else tokens.accent)
-            )
-        }
+        AuraMeterBar(norm, tokens, Modifier.fillMaxWidth(), 9.dp, color = if (norm > 0.9f) Color(0xFFE5484D) else tokens.accent)
     }
 }
 

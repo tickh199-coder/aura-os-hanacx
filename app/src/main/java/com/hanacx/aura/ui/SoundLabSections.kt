@@ -1056,9 +1056,7 @@ private fun NeuralStemAndHardwareSection(
                     },
                     valueRange = -12f..6f
                 )
-                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(tokens.canvasBg)) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth(bandEnergy[idx].coerceIn(0f, 1f)).background(if (s.mute) tokens.textMuted else tokens.accent))
-                }
+                AuraMeterBar(bandEnergy[idx], tokens, Modifier.fillMaxWidth(), 6.dp, color = if (s.mute) tokens.textMuted else tokens.accent)
             }
         }
     }
@@ -1420,15 +1418,7 @@ private fun NeuralInsightCard(
                     val bad = when (i) { 0, 1 -> v > 7f; 2 -> v < -6f; 3 -> v > 9f; else -> v < -12f }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(lb, color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp, modifier = Modifier.width(78.dp))
-                        val trackC = tokens.strong.copy(alpha = 0.5f)
-                        val barC = if (bad) warnC else tokens.accent
-                        Canvas(Modifier.weight(1f).height(8.dp)) {
-                            val h = size.height; val cx = size.width / 2f
-                            drawRoundRect(trackC, cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2f))
-                            val len = (v / 20f).coerceIn(-1f, 1f) * cx
-                            drawRoundRect(barC, topLeft = androidx.compose.ui.geometry.Offset(if (len >= 0f) cx else cx + len, 0f), size = androidx.compose.ui.geometry.Size(kotlin.math.abs(len).coerceAtLeast(2f), h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2f))
-                            drawLine(Color.White.copy(alpha = 0.5f), androidx.compose.ui.geometry.Offset(cx, 0f), androidx.compose.ui.geometry.Offset(cx, h), 1.5f)
-                        }
+                        AuraMeterBar(v / 20f, tokens, Modifier.weight(1f), 9.dp, bipolar = true, color = if (bad) warnC else tokens.accent)
                         Text("${"%+.0f".format(v)} dB", color = if (bad) warnC else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 9.sp, modifier = Modifier.width(44.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
                     }
                 }
@@ -1702,8 +1692,8 @@ private fun CrossfeedCard(dsp: DspConfig, tokens: AuraThemeTokens, alpha: Float,
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (f >= 1000f) "${"%.1f".format(f / 1000f)} kHz" else "${(f / 10f).roundToInt() * 10} Hz", color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, modifier = Modifier.width(58.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(tokens.hairline)) { Box(Modifier.fillMaxHeight().fillMaxWidth(pct(d)).background(tokens.textSecondary)) }
-                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(tokens.hairline)) { Box(Modifier.fillMaxHeight().fillMaxWidth(if (on) pct(c) else 0f).background(tokens.accent)) }
+                    AuraMeterBar(pct(d), tokens, Modifier.fillMaxWidth(), 6.dp, color = tokens.textSecondary)
+                    AuraMeterBar(if (on) pct(c) else 0f, tokens, Modifier.fillMaxWidth(), 6.dp)
                 }
                 Text(if (on) (if (sep > 40f) "> 40 dB" else "${"%.1f".format(sep)} dB") else "—", color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, modifier = Modifier.width(60.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
             }
@@ -1796,9 +1786,7 @@ private fun NeuralObserverCard(
                     Text(lbl, color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                     Text("${vals[i].roundToInt()}%", color = tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(tokens.hairline)) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth((vals[i] / 100f).coerceIn(0f, 1f)).background(tokens.accent))
-                }
+                AuraMeterBar(vals[i] / 100f, tokens, Modifier.fillMaxWidth(), 8.dp)
             }
         }
         Text("Worker: ${if (isPlaying) "ทำงาน (ขนาน)" else "ว่าง"} • ค่าเป็นดัชนีประมาณจากสัญญาณจริง ไม่ใช่โมเดล neural", color = tokens.textMuted, fontSize = 10.sp)

@@ -63,8 +63,8 @@ object NowPlayingLook {
     var coverInt by mutableIntStateOf(85)         // 20..100
     var coverBlur by mutableIntStateOf(14)        // 0..50
     var lyricsOn by mutableStateOf(true)
-    var vuOn by mutableStateOf(true)
-    var lufsOn by mutableStateOf(true)
+    var vuOn by mutableStateOf(false)
+    var lufsOn by mutableStateOf(false)
 
     fun load(ctx: Context) {
         val p = ctx.getSharedPreferences(P, Context.MODE_PRIVATE)
@@ -77,20 +77,20 @@ object NowPlayingLook {
         coverInt = p.getInt("ci", 85).coerceIn(20, 100)
         coverBlur = p.getInt("cl", 14).coerceIn(0, 50)
         lyricsOn = p.getBoolean("ly", true)
-        vuOn = p.getBoolean("vu", true)
-        lufsOn = p.getBoolean("lu", true)
+        vuOn = p.getBoolean("vu2", false)
+        lufsOn = p.getBoolean("lu2", false)
     }
 
     fun save(ctx: Context) {
         ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit()
             .putInt("lg", lyricsGlass).putInt("op", npOpacity).putBoolean("cb", clearBehind)
             .putBoolean("ao", ambientOn).putInt("am", ambient).putBoolean("cv", coverBg)
-            .putInt("ci", coverInt).putInt("cl", coverBlur).putBoolean("ly", lyricsOn).putBoolean("vu", vuOn).putBoolean("lu", lufsOn).apply()
+            .putInt("ci", coverInt).putInt("cl", coverBlur).putBoolean("ly", lyricsOn).putBoolean("vu2", vuOn).putBoolean("lu2", lufsOn).apply()
     }
 
     fun reset(ctx: Context) {
         lyricsGlass = 22; npOpacity = 100; clearBehind = false; ambientOn = true; ambient = 45
-        coverBg = false; coverInt = 85; coverBlur = 14
+        coverBg = false; coverInt = 85; coverBlur = 14; vuOn = false; lufsOn = false
         save(ctx)
     }
 }
