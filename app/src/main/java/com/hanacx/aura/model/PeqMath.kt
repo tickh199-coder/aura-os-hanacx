@@ -109,6 +109,31 @@ object PeqMath {
         return FloatArray(n) { i -> magDb(c, 10.0.pow(lmin + (i.toDouble() / (n - 1)) * (lmax - lmin)), fs).toFloat() }
     }
 
+    /** Phase of one biquad in degrees at [freqHz]. */
+    fun phaseDeg(c: DoubleArray, freqHz: Double, fs: Double): Double {
+        val w = 2.0 * PI * freqHz.coerceIn(10.0, fs * 0.49) / fs
+        val cw = cos(w); val sw = sin(w); val c2 = cos(2 * w); val s2 = sin(2 * w)
+        val nr = c[0] + c[1] * cw + c[2] * c2
+        val ni = -(c[1] * sw + c[2] * s2)
+        val dr = 1.0 + c[3] * cw + c[4] * c2
+        val di = -(c[3] * sw + c[4] * s2)
+        return Math.toDegrees(kotlin.math.atan2(ni, nr) - kotlin.math.atan2(di, dr))
+    }
+
+    /** Total phase response (minimum-phase / "natural phase") of the chain, wrapped to ±180°. */
+    fun phaseResponse(dsp: DspConfig, points: Int = 160, fs: Double = 48000.0): FloatArray {
+        val filters = chain(dsp, fs)
+        val n = max(2, points)
+        val lmin = log10(20.0); val lmax = log10(20000.0)
+        return FloatArray(n) { i ->
+            val f = 10.0.pow(lmin + (i.toDouble() / (n - 1)) * (lmax - lmin))
+            var p = 0.0
+            for (c in filters) p += phaseDeg(c, f, fs)
+            p = ((p + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
+            p.toFloat()
+        }
+    }
+
     /** Auto-preamp the engine would apply: minus the highest boost of the chain (capped at 18 dB). */
     fun autoPreampDb(dsp: DspConfig, fs: Double = 48000.0): Float {
         val r = response(dsp, 49, fs)

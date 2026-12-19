@@ -146,6 +146,7 @@ fun SoundLabScreen(
                                 onAnalyzerModeChange = onAnalyzerModeChange,
                                 onToggleLock = onToggleLock,
                                 onSelectPeq = onSelectPeq,
+                                onUpdateDsp = onUpdateDsp,
                                 onDragBand = { idx, fc, g ->
                                     val next = dsp.peqBands.toMutableList()
                                     if (idx in next.indices) {
@@ -437,8 +438,35 @@ private fun AnalyzerContainerCard(
     onAnalyzerModeChange: (AnalyzerViewMode) -> Unit,
     onToggleLock: () -> Unit,
     onSelectPeq: (Int) -> Unit,
+    onUpdateDsp: (DspConfig) -> Unit,
     onDragBand: (Int, Float, Float) -> Unit
 ) {
+    var showPhase by remember { mutableStateOf(false) }
+    var showDyn by remember { mutableStateOf(true) }
+    var showRes by remember { mutableStateOf(true) }
+    val phase = remember(dsp) { if (showPhase) PeqMath.phaseResponse(dsp) else null }
+    val specNow by rememberUpdatedState(spectrum64)
+    val res = remember { mutableStateListOf<Pair<Float, Float>>() }
+    // Resonance hunter: a narrow peak that stays >6 dB above its neighbourhood for ~1 s is flagged (spectrum is
+    // tilt-compensated and scaled x78 dB, so differences are real dB).
+    LaunchedEffect(showRes) {
+        val hold = IntArray(64)
+        while (true) {
+            kotlinx.coroutines.delay(250)
+            val sp = specNow
+            if (!showRes || sp.size < 64 || sp.average() < 0.04) { hold.fill(0); res.clear(); continue }
+            val found = ArrayList<Pair<Float, Float>>()
+            for (i in 3 until 61) {
+                val nb = (sp[i - 3] + sp[i - 2] + sp[i + 2] + sp[i + 3]) / 4f
+                val prom = (sp[i] - nb) * 78f
+                val isPeak = sp[i] >= sp[i - 1] && sp[i] >= sp[i + 1]
+                hold[i] = if (isPeak && prom > 6f) minOf(hold[i] + 1, 8) else maxOf(hold[i] - 2, 0)
+                if (hold[i] >= 4) found.add((25.0 * Math.pow(18000.0 / 25.0, i / 63.0)).toFloat() to prom)
+            }
+            val top = found.sortedByDescending { it.second }.take(3)
+            res.clear(); res.addAll(top)
+        }
+    }
     AuraGlassCard(tokens = tokens, alpha = alpha, paddingValues = PaddingValues(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -491,7 +519,25 @@ private fun AnalyzerContainerCard(
                 }
                 Text("${"%.1f".format(-guardDb)} dB", color = amber, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    Triple("PHASE", showPhase, Color(0xFFA78BFA)),
+                    Triple("DYNAMIC", showDyn, Color(0xFFF472B6)),
+                    Triple("RESONANCE", showRes, Color(0xFFFF5470))
+                ).forEach { (lbl, on, c) ->
+                    Box(
+                        Modifier.clip(RoundedCornerShape(99.dp))
+                            .background(if (on) c.copy(alpha = 0.20f) else tokens.elevated)
+                            .border(1.dp, if (on) c else tokens.hairline, RoundedCornerShape(99.dp))
+                            .clickable { when (lbl) { "PHASE" -> showPhase = !showPhase; "DYNAMIC" -> showDyn = !showDyn; else -> showRes = !showRes } }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) { Text(lbl, color = if (on) c else tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                }
+                Spacer(Modifier.weight(1f))
+                Text("NATURAL PHASE • 64-bit", color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp, modifier = Modifier.align(Alignment.CenterVertically))
+            }
+            Spacer(Modifier.height(8.dp))
             InteractivePeqCanvas(
                 bands = dsp.peqBands,
                 curveDb32 = eqCurve,
@@ -500,8 +546,36 @@ private fun AnalyzerContainerCard(
                 locked = graphLocked,
                 tokens = tokens,
                 onSelect = onSelectPeq,
-                onDragBand = onDragBand
+                onDragBand = onDragBand,
+                dynBands = if (showDyn && dsp.deqMasterOn) dsp.dynBands else emptyList(),
+                dynGainsDb = floatArrayOf(telemetry.deqDg0, telemetry.deqDg1, telemetry.deqDg2, telemetry.deqDg3),
+                phaseDeg = phase,
+                resonances = if (showRes) res.toList() else emptyList()
             )
+            if (showRes && res.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                res.toList().forEach { (fc, prom) ->
+                    val fTxt = if (fc >= 1000f) "%.1f kHz".format(fc / 1000f) else "${fc.roundToInt()} Hz"
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFFFF5470).copy(alpha = 0.10f))
+                            .border(1.dp, Color(0xFFFF5470).copy(alpha = 0.35f), RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("เสียงก้องเด่นที่ $fTxt  (+${prom.roundToInt()} dB)", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("แนะนำตัดแคบๆ ${"%.1f".format(-minOf(prom * 0.6f, 8f))} dB", color = tokens.textSecondary, fontSize = 10.sp)
+                        }
+                        SmallActionPill("ตัดให้", tokens.accent, tokens.accentFg, Modifier) {
+                            if (dsp.peqBands.size < 32) {
+                                val nb = PeqBand(enabled = true, type = 0, fc = fc.roundToInt().toFloat(), gainDb = -(minOf(prom * 0.6f, 8f) * 10f).roundToInt() / 10f, q = 6f)
+                                val next = dsp.peqBands + nb
+                                onUpdateDsp(dsp.copy(peqBands = next))
+                                onSelectPeq(next.lastIndex)
+                            }
+                        }
+                    }
+                }
+            }
         } else {
             VectorscopeCanvas(
                 scopeXy32 = scopeXy32,

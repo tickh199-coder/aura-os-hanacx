@@ -186,6 +186,9 @@ fun AuraSectionTitle(title: String, subtitle: String?, tokens: AuraThemeTokens) 
     }
 }
 
+private val peqPalette = listOf(0xFF60A5FA, 0xFF34D399, 0xFFFBBF24, 0xFFF87171, 0xFFA78BFA, 0xFF22D3EE, 0xFFF472B6, 0xFFA3E635).map { Color(it) }
+internal fun peqBandColor(i: Int): Color = peqPalette[((i % peqPalette.size) + peqPalette.size) % peqPalette.size]
+
 @Composable
 fun InteractivePeqCanvas(
     bands: List<PeqBand>,
@@ -195,12 +198,20 @@ fun InteractivePeqCanvas(
     locked: Boolean,
     tokens: AuraThemeTokens,
     onSelect: (Int) -> Unit,
-    onDragBand: (Int, Float, Float) -> Unit
+    onDragBand: (Int, Float, Float) -> Unit,
+    dynBands: List<DynEqBand> = emptyList(),
+    dynGainsDb: FloatArray = FloatArray(0),
+    phaseDeg: FloatArray? = null,
+    resonances: List<Pair<Float, Float>> = emptyList()   // (frequency Hz, prominence dB)
 ) {
     val haptic = LocalHapticFeedback.current
     val logMin = ln(20f)
     val logMax = ln(20000f)
     val peakHold = remember { FloatArray(64) }
+    val wallAnim = rememberInfiniteTransition(label = "wall")
+    val sweep by wallAnim.animateFloat(0f, 1f, infiniteRepeatable(tween(3800, easing = LinearEasing)), label = "sweep")
+    val bandCurves = remember(bands) { bands.map { if (it.enabled) PeqMath.bandResponse(it, 96) else null } }
+    val peakAbs = curveDb32.maxOfOrNull { abs(it) } ?: 0f
     // The pointerInput block below is keyed on (locked, bands.size) only, so it would keep hit-testing against the
     // band positions of its first composition while dragging. Always read the latest values through these.
     val bandsNow by rememberUpdatedState(bands)
@@ -227,14 +238,39 @@ fun InteractivePeqCanvas(
             .background(tokens.canvasBg)
             .drawWithContent {
                 drawContent()
-                // The "limiter wall": a dashed amber frame the curve can never leave.
+                // The "limiter wall": a glowing frame the curve can never leave. It heats from amber to red as the
+                // curve approaches +-12 dB, and two light comets race around it like track lights.
                 val inset = 1.2.dp.toPx()
+                val hot = (peakAbs / 12f).coerceIn(0f, 1f)
+                val wallC = androidx.compose.ui.graphics.lerp(Color(0xFFF59E0B), Color(0xFFE5484D), hot * hot)
+                val rr = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx())
+                val tl = Offset(inset, inset)
+                val sz = Size(size.width - inset * 2, size.height - inset * 2)
+                drawRoundRect(wallC.copy(alpha = 0.10f + 0.20f * hot), tl, sz, rr, style = Stroke(7.dp.toPx()))
                 drawRoundRect(
-                    Color(0xFFF59E0B).copy(alpha = if (locked) 0.85f else 0.55f),
-                    topLeft = Offset(inset, inset), size = Size(size.width - inset * 2, size.height - inset * 2),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx()),
+                    wallC.copy(alpha = if (locked) 0.90f else 0.62f), tl, sz, rr,
                     style = Stroke(1.4.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 6f)))
                 )
+                val rw = sz.width; val rh = sz.height; val per = 2f * (rw + rh)
+                fun onWall(d: Float): Offset {
+                    val t = ((d % per) + per) % per
+                    return when {
+                        t < rw -> Offset(inset + t, inset)
+                        t < rw + rh -> Offset(inset + rw, inset + (t - rw))
+                        t < 2f * rw + rh -> Offset(inset + rw - (t - rw - rh), inset + rh)
+                        else -> Offset(inset, inset + rh - (t - 2f * rw - rh))
+                    }
+                }
+                for (k in 0..1) {
+                    val head = (sweep + k * 0.5f) * per
+                    for (n in 0 until 20) {
+                        val a = 1f - n / 20f
+                        drawCircle(
+                            androidx.compose.ui.graphics.lerp(wallC, Color.White, a * 0.7f).copy(alpha = a * 0.9f),
+                            3.4.dp.toPx() * (0.25f + 0.75f * a), onWall(head - n * per * 0.007f)
+                        )
+                    }
+                }
             }
             .pointerInput(locked) {
                 if (locked) return@pointerInput
@@ -328,17 +364,64 @@ fun InteractivePeqCanvas(
         }
         fillPath.lineTo(size.width, midY)
         fillPath.close()
-        bands.getOrNull(selectedIdx)?.takeIf { it.enabled }?.let { sb ->
-            val br = PeqMath.bandResponse(sb, 160)
-            val bp = Path(); bp.moveTo(0f, midY)
-            for (i in br.indices) bp.lineTo(i / (br.size - 1f) * size.width, midY - (softDb(br[i]) / 16f) * (size.height * 0.38f))
-            bp.lineTo(size.width, midY); bp.close()
-            drawPath(bp, tokens.accent.copy(alpha = 0.14f))
-        }
         // EQ curve: solid accent mass from the 0 dB line (like the web), with a soft glow and a bright rim.
-        drawPath(fillPath, tokens.accent.copy(alpha = 0.80f))
+        drawPath(fillPath, tokens.accent.copy(alpha = 0.66f))
         drawPath(path, tokens.accent.copy(alpha = 0.35f), style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round))
         drawPath(path, androidx.compose.ui.graphics.lerp(tokens.accent, Color.White, 0.35f), style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round))
+
+        // Every enabled band's own response in its colour (selected one filled), like a pro parametric EQ.
+        bandCurves.forEachIndexed { i, br ->
+            if (br == null) return@forEachIndexed
+            val col = peqBandColor(i)
+            val isSelB = i == selectedIdx
+            val bp = Path(); val bf = Path(); bf.moveTo(0f, midY)
+            for (k in br.indices) {
+                val x = k / (br.size - 1f) * size.width
+                val y = midY - (softDb(br[k]) / 16f) * (size.height * 0.38f)
+                if (k == 0) bp.moveTo(x, y) else bp.lineTo(x, y)
+                bf.lineTo(x, y)
+            }
+            bf.lineTo(size.width, midY); bf.close()
+            if (isSelB) drawPath(bf, col.copy(alpha = 0.30f))
+            drawPath(bp, col.copy(alpha = if (isSelB) 1f else 0.55f), style = Stroke(if (isSelB) 2.2.dp.toPx() else 1.1.dp.toPx(), cap = StrokeCap.Round))
+        }
+
+        // Phase response (natural / minimum phase), dotted violet, scale +-180 deg.
+        phaseDeg?.let { ph ->
+            val pp = Path()
+            for (k in ph.indices) {
+                val x = k / (ph.size - 1f) * size.width
+                val y = midY - (ph[k] / 180f) * (size.height * 0.38f)
+                if (k == 0) pp.moveTo(x, y) else pp.lineTo(x, y)
+            }
+            drawPath(pp, Color(0xFFA78BFA), style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(1f, 9f))))
+            drawContext.canvas.nativeCanvas.drawText("PHASE ±180°", size.width - 150f, 26f, textPaint)
+        }
+
+        // Dynamic EQ: live gain of each active band as a breathing bar at its frequency.
+        dynBands.forEachIndexed { i, db ->
+            if (!db.enabled) return@forEachIndexed
+            val g = dynGainsDb.getOrNull(i) ?: 0f
+            val x = ((ln(db.fc.coerceIn(20f, 20000f)) - logMin) / (logMax - logMin)) * size.width
+            val y = midY - (softDb(g) / 16f) * (size.height * 0.38f)
+            val dc = Color(0xFFF472B6)
+            drawLine(dc.copy(alpha = 0.25f), Offset(x, midY), Offset(x, y), 10.dp.toPx(), StrokeCap.Round)
+            drawLine(dc, Offset(x, midY), Offset(x, y), 3.dp.toPx(), StrokeCap.Round)
+            drawCircle(Color.White, 3.dp.toPx(), Offset(x, y))
+            drawCircle(dc, 5.5.dp.toPx(), Offset(x, y), style = Stroke(1.5.dp.toPx()))
+            drawContext.canvas.nativeCanvas.drawText("DYN${i + 1}", (x - 28f).coerceIn(2f, size.width - 80f), 26f, textPaint)
+        }
+
+        // Resonance hunter markers: pulsing red flags where a narrow peak keeps sticking out of the spectrum.
+        resonances.forEach { (fc, prom) ->
+            val x = ((ln(fc.coerceIn(20f, 20000f)) - logMin) / (logMax - logMin)) * size.width
+            val pulse = 0.55f + 0.45f * sin(sweep * 6.2832f * 3f)
+            val rc = Color(0xFFFF5470)
+            drawLine(rc.copy(alpha = 0.55f * pulse), Offset(x, 30f), Offset(x, size.height - 28f), 1.2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 6f)))
+            val tri = Path(); tri.moveTo(x - 9f, 8f); tri.lineTo(x + 9f, 8f); tri.lineTo(x, 26f); tri.close()
+            drawPath(tri, rc.copy(alpha = 0.55f + 0.45f * pulse))
+            drawContext.canvas.nativeCanvas.drawText("+${prom.roundToInt()}", (x + 12f).coerceAtMost(size.width - 60f), 24f, textPaint)
+        }
 
         // Headroom rails (±12 dB dashed): the limiter keeps the curve between these, no numbers on purpose.
         for (sgn in listOf(-1f, 1f)) {
@@ -350,11 +433,11 @@ fun InteractivePeqCanvas(
             val ny = midY - (softDb(b.gainDb) / 16f) * (size.height * 0.38f)
             val isSel = i == selectedIdx
             if (isSel) {
-                drawCircle(tokens.accent.copy(alpha = 0.26f), radius = 15.dp.toPx(), center = Offset(nx, ny))
+                drawCircle(peqBandColor(i).copy(alpha = 0.30f), radius = 15.dp.toPx(), center = Offset(nx, ny))
             }
             val rNode = if (isSel) 7.5.dp.toPx() else 5.dp.toPx()
             drawCircle(Color.Black.copy(alpha = 0.55f), radius = rNode, center = Offset(nx, ny))
-            drawCircle(if (isSel) Color.White else if (b.enabled) tokens.accent else tokens.textMuted, radius = rNode, center = Offset(nx, ny), style = Stroke(2.dp.toPx()))
+            drawCircle(if (isSel) Color.White else if (b.enabled) peqBandColor(i) else tokens.textMuted, radius = rNode, center = Offset(nx, ny), style = Stroke(2.dp.toPx()))
             drawContext.canvas.nativeCanvas.drawText((i + 1).toString(), nx - 6f, ny - rNode - 6f, textPaint)
         }
         // Readout bubble for the selected band: type · frequency · gain, kept inside the frame.
