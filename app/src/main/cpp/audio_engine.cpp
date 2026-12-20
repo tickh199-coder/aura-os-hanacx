@@ -526,7 +526,7 @@ JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_setIrParams(
 }
 
 JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_updateDspVector(JNIEnv* env, jobject, jfloatArray vec) {
-    constexpr jsize kVec = 266;
+    constexpr jsize kVec = 268;
     if (!vec || env->GetArrayLength(vec) < kVec) return;
     float v[kVec];
     env->GetFloatArrayRegion(vec, 0, kVec, v);
@@ -627,6 +627,8 @@ JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_updateDspVec
         s.solo    = v[k++] > 0.5f ? 1u : 0u;
         p.stems[i] = s;
     }
+    p.stem_lo_hz = v[k++];
+    p.stem_hi_hz = v[k++];
     g_audio.updateParams(p);
 }
 }

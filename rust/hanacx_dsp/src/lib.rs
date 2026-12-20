@@ -104,12 +104,16 @@ pub struct HanacxDspParams {
     pub peq_bands: [PeqBandCfg; MAX_PEQ_BANDS],
     pub dyn_bands: [DynEqBandCfg; 4],
     pub stems: [StemCfg; 4],
+    pub stem_lo_hz: f32,
+    pub stem_hi_hz: f32,
 }
 
 impl Default for HanacxDspParams {
     fn default() -> Self {
         let mut p: Self = unsafe { std::mem::zeroed() };
         p.auto_preamp_on = 1;
+        p.stem_lo_hz = 220.0;
+        p.stem_hi_hz = 4000.0;
         p.bass_freq = 85.0;
         p.deesser_on = 1;
         p.deesser_thresh_db = -18.0;
@@ -393,6 +397,7 @@ pub struct HanacxEngine {
     fs: f64,
     params: HanacxDspParams,
     auto_preamp_db: f64,
+    stem_gs: [f64; 4],
     stem_lo: [Biquad64; 3], stem_hi: [Biquad64; 2],
     stem_mid_lp: [Biquad64; 2], stem_high_hp: [Biquad64; 2], stem_direct_ap: [Biquad64; 2],
     mud: Biquad64, bass: Biquad64, mid: Biquad64, treble: Biquad64, clarity: Biquad64,
@@ -450,6 +455,7 @@ impl HanacxEngine {
 
         let mut eng = Self {
             fs, params: HanacxDspParams::default(), auto_preamp_db: 0.0,
+            stem_gs: [1.0; 4],
             stem_lo: [Biquad64::default(); 3], stem_hi: [Biquad64::default(); 2],
             stem_mid_lp: [Biquad64::default(); 2], stem_high_hp: [Biquad64::default(); 2], stem_direct_ap: [Biquad64::default(); 2],
             mud: Biquad64::default(), bass: Biquad64::default(), mid: Biquad64::default(), treble: Biquad64::default(), clarity: Biquad64::default(),
@@ -536,6 +542,26 @@ impl HanacxEngine {
         }
     }
 
+    /// Stem band-split crossovers (LR4). Out-of-range / zero values fall back to 220 Hz / 4 kHz.
+    fn set_stem_crossovers(&mut self, lo: f64, hi: f64) {
+        let fs = self.fs;
+        let lo = if lo.is_finite() && lo > 0.0 { lo.clamp(80.0, 600.0) } else { 220.0 };
+        let hi = if hi.is_finite() && hi > 0.0 { hi.clamp(2000.0, 9000.0) } else { 4000.0 };
+        let hi = hi.max(lo * 3.0);
+        let q = SQRT_2 * 0.5;
+        self.stem_lo[0].set(3, lo, 0.0, q, fs);
+        self.stem_lo[1].set(3, lo, 0.0, q, fs);
+        self.stem_lo[2].set(5, hi, 0.0, q, fs);
+        self.stem_hi[0].set(4, lo, 0.0, q, fs);
+        self.stem_hi[1].set(4, lo, 0.0, q, fs);
+        self.stem_mid_lp[0].set(3, hi, 0.0, q, fs);
+        self.stem_mid_lp[1].set(3, hi, 0.0, q, fs);
+        self.stem_high_hp[0].set(4, hi, 0.0, q, fs);
+        self.stem_high_hp[1].set(4, hi, 0.0, q, fs);
+        self.stem_direct_ap[0].set(5, lo, 0.0, q, fs);
+        self.stem_direct_ap[1].set(5, hi, 0.0, q, fs);
+    }
+
     pub fn update_params(&mut self, p: &HanacxDspParams) {
         self.params = *p;
         let fs = self.fs;
@@ -545,6 +571,7 @@ impl HanacxEngine {
         self.mid.set(0, 1000.0, p.mid_db as f64, 1.1, fs);
         self.treble.set(2, 10000.0, p.treble_db as f64, SQRT_2 * 0.5, fs);
         self.clarity.set(0, 2800.0, p.clarity_db as f64, 1.25, fs);
+        self.set_stem_crossovers(p.stem_lo_hz as f64, p.stem_hi_hz as f64);
 
         let cnt = (p.peq_count as usize).min(MAX_PEQ_BANDS);
         for i in 0..cnt {
@@ -636,7 +663,9 @@ impl HanacxEngine {
         }
 
         let any_solo = p.stems.iter().any(|s| s.solo != 0);
-        let stem_active = any_solo || p.stems.iter().any(|s| s.mute != 0 || s.gain_db.abs() > 0.05);
+        let stem_active = any_solo || p.stems.iter().any(|s| s.mute != 0 || s.gain_db.abs() > 0.05)
+            || self.stem_gs.iter().any(|g| (g - 1.0).abs() > 1e-3);   // keep the split path until a fade back to unity has finished
+        let stem_coef = 1.0 - (-1.0 / (0.008 * fs)).exp();   // ~8 ms: no clicks on mute / solo / gain moves
         let stem_g: [f64; 4] = std::array::from_fn(|i| {
             let s = &p.stems[i];
             let audible = if any_solo { s.solo != 0 && s.mute == 0 } else { s.mute == 0 };
@@ -739,8 +768,10 @@ impl HanacxEngine {
                 (hl, hr) = self.stem_high_hp[1].process(hl, hr);
                 let mid_c = 0.5 * (ml + mr);
                 let side_s = 0.5 * (ml - mr);
-                in_l = bl * stem_g[2] + mid_c * stem_g[0] + side_s * stem_g[3] + hl * stem_g[1];
-                in_r = br * stem_g[2] + mid_c * stem_g[0] - side_s * stem_g[3] + hr * stem_g[1];
+                for k in 0..4 { self.stem_gs[k] += (stem_g[k] - self.stem_gs[k]) * stem_coef; }
+                let g = self.stem_gs;
+                in_l = bl * g[2] + mid_c * g[0] + side_s * g[3] + hl * g[1];
+                in_r = br * g[2] + mid_c * g[0] - side_s * g[3] + hr * g[1];
             } else {
                 let (dl, dr) = self.stem_direct_ap[0].process(in_l, in_r);
                 let (dl, dr) = self.stem_direct_ap[1].process(dl, dr);
@@ -1320,5 +1351,29 @@ mod tests {
         let (big_mid, big_end) = tail(150.0);
         assert!(big_mid > small_mid * 2.0, "cathedral tail at 1-2 s must be far stronger: {big_mid} vs {small_mid}");
         assert!(big_end < big_mid, "tail must decay");
+    }
+
+    #[test]
+    fn stem_mute_fades_without_clicks_and_unity_is_flat() {
+        let mut eng = HanacxEngine::new(FS as u32);
+        let mut p = HanacxDspParams::default();
+        p.stems = [StemCfg { gain_db: 0.0, mute: 0, solo: 0 }; 4];
+        eng.update_params(&p);
+        let mut buf = vec![0.0f32; 2 * 4800];
+        let sine = |n: usize| (2.0 * PI * 1000.0 * n as f64 / FS).sin() as f32 * 0.3;
+        let mut tel = [0.0f32; TELEMETRY_LEN];
+        for n in 0..4800 { buf[2 * n] = sine(n); buf[2 * n + 1] = sine(n); }
+        eng.process_block(&mut buf, 4800, &mut tel);
+        // mute the centre stem, then process: output must decay smoothly, never jump
+        p.stems[0].mute = 1;
+        eng.update_params(&p);
+        let mut buf2 = vec![0.0f32; 2 * 4800];
+        for n in 0..4800 { buf2[2 * n] = sine(n + 4800); buf2[2 * n + 1] = sine(n + 4800); }
+        eng.process_block(&mut buf2, 4800, &mut tel);
+        let mut max_step = 0.0f32;
+        for n in 1..4800 { max_step = max_step.max((buf2[2 * n] - buf2[2 * (n - 1)]).abs()); }
+        assert!(max_step < 0.2, "click: step {}", max_step);
+        let tail: f32 = buf2[2 * 4000..2 * 4800].iter().map(|x| x.abs()).fold(0.0, f32::max);
+        assert!(tail < 0.02, "mute did not reach silence: {}", tail);
     }
 }

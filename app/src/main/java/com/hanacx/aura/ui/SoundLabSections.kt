@@ -1066,12 +1066,12 @@ private fun NeuralStemAndHardwareSection(
     ProCard(
         "4-Stem Matrix Mixer (Mute / Solo / Band Split)", "แยกจัดการเสียงร้อง กลอง เบส และสเตอริโอไซด์แบบเรียลไทม์", tokens, alpha,
         action = {
-            val changed = dsp.stems != DspConfig().stems
+            val changed = dsp.stems != DspConfig().stems || dsp.stemLoHz != 220f || dsp.stemHiHz != 4000f
             Row(
                 Modifier.clip(RoundedCornerShape(10.dp))
                     .background(if (changed) tokens.accent.copy(alpha = 0.16f) else tokens.elevated)
                     .border(1.dp, if (changed) tokens.accent else tokens.hairline, RoundedCornerShape(10.dp))
-                    .clickable { onUpdateDsp(dsp.copy(stems = DspConfig().stems)) }
+                    .clickable { onUpdateDsp(dsp.copy(stems = DspConfig().stems, stemLoHz = 220f, stemHiHz = 4000f)) }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -1080,7 +1080,30 @@ private fun NeuralStemAndHardwareSection(
             }
         }
     ) {
-        val bandSub = listOf("Center 220–4k Hz", "Air/Hat >4 kHz", "Sub/Bass <220 Hz", "Stereo Side 220–4k")
+        val loK = dsp.stemLoHz.roundToInt(); val hiK = dsp.stemHiHz.roundToInt()
+        val hiTxt = if (hiK >= 1000) "%.1fk".format(hiK / 1000f) else "$hiK"
+        val bandSub = listOf("Center (เสียงร้อง/กลาง) $loK–$hiTxt Hz", "Air/Hat (ฉาบ ลมหายใจ) >$hiTxt Hz", "Sub/Bass (เบส กระเดื่อง) <$loK Hz", "Stereo Side (ปลายกว้าง) $loK–$hiTxt Hz")
+        Text("แยกตามย่านความถี่และตำแหน่งสเตอริโอ (ไม่ใช่ AI แยกเครื่องดนตรี) ใช้ได้ทั้งเพลงในเครื่องและตอนจับเสียงแอปอื่น · Mute/Solo/เกนเฟดนุ่ม ไม่มีเสียงคลิก", color = tokens.textMuted, fontSize = 10.sp)
+        // quick presets (real stem settings, not labels)
+        fun stemSet(g: List<Float> = listOf(0f, 0f, 0f, 0f), m: List<Boolean> = listOf(false, false, false, false), so: List<Boolean> = listOf(false, false, false, false)) =
+            dsp.stems.mapIndexed { i, st -> st.copy(gainDb = g[i], mute = m[i], solo = so[i]) }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+                "คาราโอเกะ" to stemSet(g = listOf(-12f, 0f, 0f, 0f), m = listOf(true, false, false, false)),
+                "เน้นเสียงร้อง" to stemSet(g = listOf(4f, 0f, -3f, -3f)),
+                "เบสแน่น" to stemSet(g = listOf(0f, 0f, 5f, 0f)),
+                "โปร่งกว้าง" to stemSet(g = listOf(0f, 2f, 0f, 4f)),
+                "เสียงร้องล้วน" to stemSet(so = listOf(true, false, false, false)),
+                "ปิดเบส" to stemSet(m = listOf(false, false, true, false), g = listOf(0f, 0f, -12f, 0f))
+            ).forEach { (n, st) ->
+                Box(
+                    Modifier.clip(RoundedCornerShape(10.dp)).background(tokens.elevated).border(1.dp, tokens.hairline, RoundedCornerShape(10.dp))
+                        .clickable { onUpdateDsp(dsp.copy(stems = st)) }.padding(horizontal = 11.dp, vertical = 7.dp)
+                ) { Text(n, color = tokens.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+            }
+        }
+        DspSliderRow("จุดตัดล่าง (เบส | กลาง)", dsp.stemLoHz, 80f, 600f, " Hz", tokens) { onUpdateDsp(dsp.copy(stemLoHz = (it / 10f).roundToInt() * 10f)) }
+        DspSliderRow("จุดตัดบน (กลาง | แหลม)", dsp.stemHiHz, 2000f, 9000f, " Hz", tokens) { onUpdateDsp(dsp.copy(stemHiHz = (it / 100f).roundToInt() * 100f)) }
         val bandEnergy = listOf(telemetry.midE, telemetry.highE, telemetry.bassE, (telemetry.midE + telemetry.highE) * 0.5f)
         dsp.stems.forEachIndexed { idx, s ->
             Column(

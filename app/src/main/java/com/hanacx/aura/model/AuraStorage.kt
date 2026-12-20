@@ -208,6 +208,7 @@ object AuraPresetStorage {
                 })
             }
         })
+        put("stemLoHz", d.stemLoHz.toDouble()); put("stemHiHz", d.stemHiHz.toDouble())
         put("stems", JSONArray().apply {
             d.stems.forEach { st ->
                 put(JSONObject().apply {
@@ -337,7 +338,9 @@ object AuraPresetStorage {
             loudMaxBoostDb = o.optDouble("loudMaxBoostDb", def.loudMaxBoostDb.toDouble()).toFloat(),
             peqBands = peq,
             dynBands = dyn,
-            stems = stems
+            stems = stems,
+            stemLoHz = o.optDouble("stemLoHz", def.stemLoHz.toDouble()).toFloat(),
+            stemHiHz = o.optDouble("stemHiHz", def.stemHiHz.toDouble()).toFloat()
         )
     }
 }

@@ -43,6 +43,7 @@ extern "C" {
         PeqBandCfg peq_bands[HX_MAX_PEQ];
         DynEqBandCfg dyn_bands[4];
         StemCfg stems[4];
+        float stem_lo_hz, stem_hi_hz;
     };
 
     void* hanacx_create(uint32_t sample_rate);
