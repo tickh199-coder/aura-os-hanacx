@@ -70,8 +70,17 @@ half4 main(float2 fragCoord) {
 fun AuroraGpuBackdrop(palette: AuroraPalette, brightness: Float, bass: Float, mid: Float, high: Float) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || brightness <= 0.01f) return
     val shader = remember { RuntimeShader(AURORA_2_AGSL) }
-    val inf = rememberInfiniteTransition(label = "au")
-    val t by inf.animateFloat(0f, 628.3f, infiniteRepeatable(tween(120_000, easing = LinearEasing)), label = "t")
+    // Time is integrated frame by frame so the flow speed can change live without the pattern jumping.
+    var t by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var last = 0L
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { n ->
+                if (last != 0L) t = (t + (n - last) / 1e9f * 5.236f * com.hanacx.aura.ui.AuraLook.auroraSpeed / 100f) % 628.3f
+                last = n
+            }
+        }
+    }
 
     val c0 by animateColorAsState(palette.c0, tween(450, easing = FastOutSlowInEasing), label = "c0")
     val c1 by animateColorAsState(palette.c1, tween(450, easing = FastOutSlowInEasing), label = "c1")

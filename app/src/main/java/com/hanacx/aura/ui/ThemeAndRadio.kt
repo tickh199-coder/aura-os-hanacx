@@ -236,6 +236,7 @@ fun ThemeSettings(
                 AuroraPalette.entries.forEach { Chip(it.title, it == auroraPal, tokens) { onPalette(it) } }
             }
             DspSliderRow("Aurora Brightness", auroraBright * 100f, 0f, 100f, "%", tokens) { onBright(it / 100f) }
+            DspSliderRow("ความเร็วการไหลของแสง", AuraLook.auroraSpeed.toFloat(), 0f, 250f, "%", tokens) { AuraLook.auroraSpeed = it.toInt(); AuraLook.save(ctx) }
             ImageSlot(AuraImageKind.BACKGROUND, tokens)
         }
         Fold(titles[3], tokens, panelAlpha, false, "สกินแผง ความทึบ", "ทึบ ${(panelAlpha * 100).toInt()}%", Icons.Rounded.Tune) {

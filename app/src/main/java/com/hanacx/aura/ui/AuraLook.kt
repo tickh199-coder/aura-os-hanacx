@@ -25,6 +25,7 @@ object AuraLook {
     var pulse by mutableIntStateOf(60)            // 0..100 reactive strength
     var knobStyle by mutableStateOf(KnobStyle.MATTE)
     var knobGlow by mutableFloatStateOf(1f)       // 0..1.5 arc glow strength
+    var auroraSpeed by mutableIntStateOf(100)      // 0..250 % flow speed of the aurora
     var skin by mutableStateOf("")                // last skin preset chip (cosmetic label)
 
     fun load(c: Context) {
@@ -32,11 +33,11 @@ object AuraLook {
         coverAccent = p.getBoolean("ca", false); reactive = p.getBoolean("re", true)
         pulse = p.getInt("pu", 60).coerceIn(0, 100)
         knobStyle = KnobStyle.entries.firstOrNull { it.name == p.getString("ks", "") } ?: KnobStyle.MATTE
-        knobGlow = p.getFloat("kg", 1f).coerceIn(0f, 1.5f); skin = p.getString("sk", "") ?: ""
+        knobGlow = p.getFloat("kg", 1f).coerceIn(0f, 1.5f); skin = p.getString("sk", "") ?: ""; auroraSpeed = p.getInt("as", 100).coerceIn(0, 250)
     }
     fun save(c: Context) {
         c.getSharedPreferences(P, Context.MODE_PRIVATE).edit().putBoolean("ca", coverAccent).putBoolean("re", reactive)
-            .putInt("pu", pulse).putString("ks", knobStyle.name).putFloat("kg", knobGlow).putString("sk", skin).apply()
+            .putInt("pu", pulse).putString("ks", knobStyle.name).putFloat("kg", knobGlow).putString("sk", skin).putInt("as", auroraSpeed).apply()
     }
-    fun reset(c: Context) { coverAccent = false; reactive = true; pulse = 60; knobStyle = KnobStyle.MATTE; knobGlow = 1f; skin = ""; save(c) }
+    fun reset(c: Context) { coverAccent = false; reactive = true; pulse = 60; knobStyle = KnobStyle.MATTE; knobGlow = 1f; skin = ""; auroraSpeed = 100; save(c) }
 }
