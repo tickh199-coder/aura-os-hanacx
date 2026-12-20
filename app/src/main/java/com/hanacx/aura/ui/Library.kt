@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.*
@@ -216,7 +218,7 @@ private fun TrackRowCard(t: LocalTrack, active: Boolean, playing: Boolean, token
             contentAlignment = Alignment.Center
         ) {
             androidx.compose.material3.Icon(
-                if (active && playing) androidx.compose.material.icons.Icons.Rounded.Pause else androidx.compose.material.icons.Icons.Rounded.PlayArrow,
+                if (active && playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 null, tint = if (active) tokens.accentFg else tokens.textPrimary, modifier = Modifier.size(22.dp)
             )
         }
@@ -267,7 +269,7 @@ fun LibraryScreen(
                 Modifier.weight(1f).height(54.dp).clip(sShape).background(tokens.surface.copy(alpha = alpha)).border(1.dp, tokens.hairline, sShape).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Search, null, tint = tokens.textSecondary, modifier = Modifier.size(22.dp))
+                androidx.compose.material3.Icon(Icons.Rounded.Search, null, tint = tokens.textSecondary, modifier = Modifier.size(22.dp))
                 androidx.compose.foundation.text.BasicTextField(
                     value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.weight(1f),
                     textStyle = androidx.compose.ui.text.TextStyle(color = tokens.textPrimary, fontSize = 15.sp),
@@ -277,8 +279,8 @@ fun LibraryScreen(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LibButton(androidx.compose.material.icons.Icons.Rounded.FolderOpen, "สแกนโฟลเดอร์", tokens, alpha) { folder.launch(null) }
-            LibButton(androidx.compose.material.icons.Icons.Rounded.LibraryMusic, "เลือกไฟล์", tokens, alpha, onPick)
+            LibButton(Icons.Rounded.FolderOpen, "สแกนโฟลเดอร์", tokens, alpha) { folder.launch(null) }
+            LibButton(Icons.Rounded.LibraryMusic, "เลือกไฟล์", tokens, alpha, onPick)
         }
         if (scanning) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(tokens.surface.copy(alpha = alpha)).border(1.dp, tokens.hairline, RoundedCornerShape(20.dp)).padding(5.dp)) {
@@ -311,14 +313,14 @@ fun LibraryScreen(
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             androidx.compose.material3.Icon(
-                                when (tab) { LibTab.ARTIST -> androidx.compose.material.icons.Icons.Rounded.Person; LibTab.ALBUM -> androidx.compose.material.icons.Icons.Rounded.Album; else -> androidx.compose.material.icons.Icons.Rounded.Folder },
+                                when (tab) { LibTab.ARTIST -> Icons.Rounded.Person; LibTab.ALBUM -> Icons.Rounded.Album; else -> Icons.Rounded.Folder },
                                 null, tint = tokens.textSecondary, modifier = Modifier.size(24.dp)
                             )
                             Column(Modifier.weight(1f)) {
                                 Text(name, color = tokens.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("${list.size} เพลง", color = tokens.textSecondary, fontSize = 12.sp)
                             }
-                            androidx.compose.material3.Icon(if (open) androidx.compose.material.icons.Icons.Rounded.ExpandLess else androidx.compose.material.icons.Icons.Rounded.ExpandMore, null, tint = tokens.textSecondary)
+                            androidx.compose.material3.Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = tokens.textSecondary)
                         }
                     }
                     if (open) items(list, key = { "$key|${it.value.uri}" }) { (i, t) -> TrackRowCard(t, i == activeIdx, playing && i == activeIdx, tokens, alpha) { onPlay(i) } }
