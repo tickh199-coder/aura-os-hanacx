@@ -32,6 +32,21 @@ object TrackMetaStore {
     private val metas = mutableStateMapOf<String, TrackMeta>()
     private val waves = mutableStateMapOf<String, FloatArray>()
     private val tried = HashSet<String>()
+    private val albums = mutableStateMapOf<String, String>()
+    private val albumTried = HashSet<String>()
+
+    fun album(uri: Uri): String? = albums[uri.toString()]
+
+    /** Reads the ALBUM tag of every track once (sequential, background) so the Album tab can group them. */
+    suspend fun ensureAlbums(ctx: Context, uris: List<Uri>) = withContext(Dispatchers.IO) {
+        for (u in uris) {
+            val k = u.toString()
+            if (!synchronized(albumTried) { albumTried.add(k) }) continue
+            val r = MediaMetadataRetriever()
+            try { r.setDataSource(ctx, u); albums[k] = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.trim().orEmpty() }
+            catch (_: Throwable) { albums[k] = "" } finally { runCatching { r.release() } }
+        }
+    }
 
     fun meta(uri: Uri?): TrackMeta? = uri?.let { metas[it.toString()] }
     fun wave(uri: Uri?): FloatArray? = uri?.let { waves[it.toString()] }

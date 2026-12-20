@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -174,6 +176,66 @@ object PlayClock {
     }
 }
 
+private enum class LibTab(val label: String) { SONGS("Songs"), ARTIST("Artist"), ALBUM("Album"), FOLDER("Folder") }
+
+private fun folderOf(u: Uri): String = runCatching {
+    val id = DocumentsContract.getDocumentId(u)           // e.g. primary:Music/Album/file.flac
+    val path = id.substringAfter(':', id)
+    path.substringBeforeLast('/', "").ifEmpty { "/" }
+}.getOrDefault("ไฟล์ที่เลือก")
+
+@Composable
+private fun TrackRowCard(t: LocalTrack, active: Boolean, playing: Boolean, tokens: AuraThemeTokens, alpha: Float, onPlay: () -> Unit) {
+    val shape = RoundedCornerShape(20.dp)
+    val bar = tokens.accent
+    Row(
+        Modifier.fillMaxWidth().clip(shape)
+            .background(tokens.surface.copy(alpha = alpha))
+            .border(if (active) 1.5.dp else 1.dp, if (active) tokens.strong else tokens.hairline, shape)
+            .drawBehind { if (active) drawRoundRect(bar, androidx.compose.ui.geometry.Offset(0f, 14.dp.toPx()), androidx.compose.ui.geometry.Size(4.5.dp.toPx(), size.height - 28.dp.toPx()), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx())) }
+            .clickable { onPlay() }.padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            TrackThumb(t.uri, 58.dp, tokens)
+            if (active) {
+                Box(Modifier.size(58.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)))
+                EqBars(Color.White, playing, Modifier.size(width = 22.dp, height = 20.dp))
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            Text(t.title, color = tokens.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOf(t.artist, t.format).filter { it.isNotBlank() }.joinToString(" • ") + if (t.lrc != null) " • LRC" else "",
+                color = tokens.textSecondary, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(
+            Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(if (active) tokens.accent else Color.Transparent)
+                .border(1.dp, if (active) tokens.accent else tokens.strong, RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.material3.Icon(
+                if (active && playing) androidx.compose.material.icons.Icons.Rounded.Pause else androidx.compose.material.icons.Icons.Rounded.PlayArrow,
+                null, tint = if (active) tokens.accentFg else tokens.textPrimary, modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LibButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tokens: AuraThemeTokens, alpha: Float, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        Modifier.height(54.dp).clip(shape).background(tokens.surface.copy(alpha = alpha)).border(1.dp, tokens.strong, shape)
+            .bounceClick(onClick = onClick).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        androidx.compose.material3.Icon(icon, null, tint = tokens.textPrimary, modifier = Modifier.size(22.dp))
+        Text(label, color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+    }
+}
+
 @Composable
 fun LibraryScreen(
     tracks: List<LocalTrack>, activeIdx: Int, playing: Boolean, playToken: Int, tokens: AuraThemeTokens, alpha: Float,
@@ -183,6 +245,8 @@ fun LibraryScreen(
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var scanning by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf(LibTab.SONGS) }
+    val expanded = remember { mutableStateMapOf<String, Boolean>() }
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
         if (tree != null) scope.launch {
             LibraryStore.persist(ctx, tree)
@@ -193,38 +257,71 @@ fun LibraryScreen(
             scanning = false
         }
     }
-    val active = tracks.getOrNull(activeIdx)
-    val lrc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && active != null) {
-            LibraryStore.persist(ctx, uri)
-            onTracks(tracks.map { if (it.uri == active.uri) it.copy(lrc = uri) else it })
-        }
-    }
+    LaunchedEffect(tab, tracks.size) { if (tab == LibTab.ALBUM) TrackMetaStore.ensureAlbums(ctx, tracks.map { it.uri }) }
 
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val shown = tracks.withIndex().filter { query.isBlank() || it.value.title.contains(query, true) || it.value.artist.contains(query, true) }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val sShape = RoundedCornerShape(18.dp)
+            Row(
+                Modifier.weight(1f).height(54.dp).clip(sShape).background(tokens.surface.copy(alpha = alpha)).border(1.dp, tokens.hairline, sShape).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Search, null, tint = tokens.textSecondary, modifier = Modifier.size(22.dp))
+                androidx.compose.foundation.text.BasicTextField(
+                    value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.weight(1f),
+                    textStyle = androidx.compose.ui.text.TextStyle(color = tokens.textPrimary, fontSize = 15.sp),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(tokens.accent),
+                    decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (query.isEmpty()) Text("ค้นหาเพลง ศิลปิน...", color = tokens.textMuted, fontSize = 15.sp, maxLines = 1); inner() } }
+                )
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onPick, modifier = Modifier.weight(1f)) { Text("เลือกไฟล์", color = tokens.accentFg) }
-            OutlinedButton(onClick = { folder.launch(null) }, modifier = Modifier.weight(1f)) { Text("สแกนโฟลเดอร์") }
+            LibButton(androidx.compose.material.icons.Icons.Rounded.FolderOpen, "สแกนโฟลเดอร์", tokens, alpha) { folder.launch(null) }
+            LibButton(androidx.compose.material.icons.Icons.Rounded.LibraryMusic, "เลือกไฟล์", tokens, alpha, onPick)
         }
         if (scanning) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (active != null) Fold("เนื้อเพลง · ${active.title}", tokens, alpha) {
-            Lyrics(active, playing, playToken, tokens) { lrc.launch(arrayOf("*/*")) }
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(tokens.surface.copy(alpha = alpha)).border(1.dp, tokens.hairline, RoundedCornerShape(20.dp)).padding(5.dp)) {
+            SlidingPillRow(LibTab.entries.size, tab.ordinal, tokens, Modifier.fillMaxWidth().height(46.dp), 4.dp, 15.dp) { i, sel ->
+                val fg by androidx.compose.animation.animateColorAsState(if (sel) tokens.accentFg else tokens.textSecondary, androidx.compose.animation.core.tween(200), label = "libTab")
+                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(15.dp)).bounceClick { tab = LibTab.entries[i] }, contentAlignment = Alignment.Center) {
+                    Text(LibTab.entries[i].label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+            }
         }
-        OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("ค้นหาชื่อเพลงหรือศิลปิน (${tracks.size} เพลง)", fontSize = 13.sp) })
-        val shown = tracks.withIndex().filter { it.value.title.contains(query, true) || it.value.artist.contains(query, true) }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(shown) { (i, t) ->
-                val shape = RoundedCornerShape(12.dp)
-                Row(Modifier.fillMaxWidth().clip(shape).background(tokens.surface.copy(alpha = alpha))
-                    .border(1.dp, if (i == activeIdx) tokens.accent else tokens.hairline, shape).clickable { onPlay(i) }.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TrackThumb(t.uri, 44.dp, tokens)
-                    Column(Modifier.weight(1f)) {
-                        Text(t.title, color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(listOf(t.artist, t.format).filter { it.isNotBlank() }.joinToString(" • ") + if (t.lrc != null) " • LRC" else "",
-                            color = tokens.textSecondary, fontSize = 11.sp, maxLines = 1)
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
+            if (tab == LibTab.SONGS) {
+                items(shown, key = { it.value.uri.toString() }) { (i, t) -> TrackRowCard(t, i == activeIdx, playing && i == activeIdx, tokens, alpha) { onPlay(i) } }
+            } else {
+                val groups = shown.groupBy { (_, t) ->
+                    when (tab) {
+                        LibTab.ARTIST -> t.artist.ifBlank { "ไม่ทราบศิลปิน" }
+                        LibTab.ALBUM -> TrackMetaStore.album(t.uri)?.ifBlank { null } ?: "ไม่ทราบอัลบั้ม"
+                        else -> folderOf(t.uri)
                     }
+                }.toList().sortedBy { it.first.lowercase() }
+                groups.forEach { (name, list) ->
+                    val key = "${tab.name}:$name"
+                    val open = expanded[key] ?: (query.isNotBlank())
+                    item(key = "h$key") {
+                        val shape = RoundedCornerShape(20.dp)
+                        Row(
+                            Modifier.fillMaxWidth().clip(shape).background(tokens.surface.copy(alpha = alpha)).border(1.dp, tokens.hairline, shape)
+                                .clickable { expanded[key] = !open }.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            androidx.compose.material3.Icon(
+                                when (tab) { LibTab.ARTIST -> androidx.compose.material.icons.Icons.Rounded.Person; LibTab.ALBUM -> androidx.compose.material.icons.Icons.Rounded.Album; else -> androidx.compose.material.icons.Icons.Rounded.Folder },
+                                null, tint = tokens.textSecondary, modifier = Modifier.size(24.dp)
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(name, color = tokens.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${list.size} เพลง", color = tokens.textSecondary, fontSize = 12.sp)
+                            }
+                            androidx.compose.material3.Icon(if (open) androidx.compose.material.icons.Icons.Rounded.ExpandLess else androidx.compose.material.icons.Icons.Rounded.ExpandMore, null, tint = tokens.textSecondary)
+                        }
+                    }
+                    if (open) items(list, key = { "$key|${it.value.uri}" }) { (i, t) -> TrackRowCard(t, i == activeIdx, playing && i == activeIdx, tokens, alpha) { onPlay(i) } }
                 }
             }
         }

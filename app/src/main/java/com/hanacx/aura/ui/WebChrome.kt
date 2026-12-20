@@ -255,54 +255,30 @@ fun HomeScreen(
     captureActive: Boolean,
     levelDb: Float,
     onOpenTab: (AuraTab, ExploreSubTab?) -> Unit,
-    onTogglePlay: () -> Unit
+    onTogglePlay: () -> Unit,
+    artist: String? = null,
+    art: androidx.compose.ui.graphics.ImageBitmap? = null,
+    playToken: Int = 0,
+    durationMs: Long = 0L,
+    trackCount: Int = 0,
+    onSeek: (Long) -> Unit = {},
+    onPrev: () -> Unit = {},
+    onNext: () -> Unit = {}
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
         item {
-            AuraGlassCard(tokens = tokens, alpha = alpha, activeGlow = isPlaying, paddingValues = PaddingValues(16.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(88.dp).clip(RoundedCornerShape(22.dp)).background(tokens.elevated)
-                            .border(1.dp, tokens.hairline, RoundedCornerShape(22.dp)),
-                        contentAlignment = Alignment.Center
-                    ) { Icon(Icons.Rounded.Album, null, tint = if (isPlaying) tokens.accent else tokens.textMuted, modifier = Modifier.size(46.dp)) }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(if (hasSource || captureActive) "กำลังใช้งาน" else "เริ่มต้นใช้งาน", color = tokens.textMuted, fontSize = 12.sp, maxLines = 1)
-                        Text(
-                            when {
-                                captureActive -> "กำลังจับเสียงแอป"
-                                else -> title ?: "ยังไม่ได้เล่นอะไร"
-                            },
-                            color = tokens.textPrimary, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            subtitle ?: "เลือกเพลงจากคลัง หรือฟังวิทยุออนไลน์",
-                            color = tokens.textSecondary, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                if (isPlaying || captureActive) LiveSignalMeterBar(levelDb = levelDb, tokens = tokens, label = "MASTER OUTPUT RMS")
-                Button(
-                    onClick = { if (hasSource) onTogglePlay() else onOpenTab(AuraTab.EXPLORE, ExploreSubTab.LIBRARY) },
-                    colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = tokens.accentFg),
-                    shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().height(54.dp)
-                ) {
-                    Icon(
-                        if (!hasSource) Icons.Rounded.LibraryMusic else if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        null, modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        if (!hasSource) "เปิดคลังเพลง" else if (isPlaying) "หยุดชั่วคราว" else "เล่นต่อ",
-                        fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1
-                    )
-                }
-            }
+            HomeHero(
+                tokens, alpha, art, if (captureActive) "กำลังจับเสียงแอป" else title, artist, subtitle,
+                hasSource = hasSource || captureActive, live = captureActive || (hasSource && durationMs <= 0L && artist == null),
+                isPlaying = isPlaying, playToken = playToken, durationMs = durationMs,
+                onSeek = onSeek, onPrev = onPrev, onNext = onNext, onTogglePlay = onTogglePlay,
+                onOpenLibrary = { onOpenTab(AuraTab.EXPLORE, ExploreSubTab.LIBRARY) }
+            )
         }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                HomeTile("คลังเพลง", "สแกนหรือเลือกไฟล์เพลง", Icons.Rounded.MusicNote, tokens, alpha, Modifier.weight(1f)) { onOpenTab(AuraTab.EXPLORE, ExploreSubTab.LIBRARY) }
-                HomeTile("วิทยุ", "ฟังสถานีออนไลน์", Icons.Rounded.Radio, tokens, alpha, Modifier.weight(1f)) { onOpenTab(AuraTab.EXPLORE, ExploreSubTab.RADIO) }
+                HomeTile("คลังเพลง", if (trackCount > 0) "$trackCount เพลง" else "สแกนหรือเลือกไฟล์เพลง", Icons.Rounded.MusicNote, tokens, alpha, Modifier.weight(1f)) { onOpenTab(AuraTab.EXPLORE, ExploreSubTab.LIBRARY) }
+                HomeTile("วิทยุ", "สถานีออนไลน์", Icons.Rounded.Radio, tokens, alpha, Modifier.weight(1f)) { onOpenTab(AuraTab.EXPLORE, ExploreSubTab.RADIO) }
             }
         }
         item {
@@ -337,16 +313,18 @@ private fun HomeTile(
     title: String, sub: String, icon: ImageVector, tokens: AuraThemeTokens, alpha: Float,
     mod: Modifier, onClick: () -> Unit
 ) {
-    AuraGlassCard(tokens = tokens, alpha = alpha, modifier = mod.height(128.dp).clickable { onClick() }, paddingValues = PaddingValues(14.dp)) {
+    AuraGlassCard(tokens = tokens, alpha = alpha, modifier = mod.height(150.dp).drawBehind {
+        drawCircle(Brush.radialGradient(listOf(tokens.textPrimary.copy(alpha = 0.10f), Color.Transparent), Offset(size.width - 56.dp.toPx(), 50.dp.toPx()), 56.dp.toPx()), 56.dp.toPx(), Offset(size.width - 56.dp.toPx(), 50.dp.toPx()))
+    }.clickable { onClick() }, paddingValues = PaddingValues(16.dp)) {
         Box(
-            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(tokens.elevated)
-                .border(1.dp, tokens.hairline, RoundedCornerShape(12.dp)),
+            Modifier.size(50.dp).clip(RoundedCornerShape(16.dp)).background(tokens.elevated)
+                .border(1.dp, tokens.hairline, RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center
-        ) { Icon(icon, null, tint = tokens.textPrimary, modifier = Modifier.size(20.dp)) }
+        ) { Icon(icon, null, tint = tokens.textPrimary, modifier = Modifier.size(24.dp)) }
         Spacer(Modifier.weight(1f))
-        Text(title, color = tokens.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, color = tokens.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(sub, color = tokens.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(sub, color = tokens.textSecondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Icon(Icons.Rounded.ArrowForward, null, tint = tokens.textSecondary, modifier = Modifier.size(16.dp))
         }
     }

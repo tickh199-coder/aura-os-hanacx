@@ -457,16 +457,26 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                     activeRadio != null -> "LIVE RADIO • ${activeRadio?.codec ?: ""} ${activeRadio?.bitrate ?: 0}k"
                                     else -> "${tracks.getOrNull(activeIdx)?.format ?: "PCM"} • ${routeInfo.routeKind} ${routeInfo.sampleRateHz / 1000}kHz"
                                 }
-                                AuraMiniPlayer(
+                                val miniLive = captureActive || activeRadio != null || activeIdx < 0
+                                WebMiniPlayer(
                                     title = miniTitle,
-                                    subtitle = miniSub,
+                                    subtitle = if (!miniLive) listOfNotNull(tracks.getOrNull(activeIdx)?.artist?.takeIf { it.isNotBlank() }, tracks.getOrNull(activeIdx)?.format).joinToString(" • ").ifEmpty { miniSub } else miniSub,
+                                    art = if (!miniLive) (TrackArt.get(tracks.getOrNull(activeIdx)?.uri) ?: AuraImages.get(AuraImageKind.COVER)) else null,
                                     isPlaying = isPlaying,
+                                    live = miniLive,
+                                    playToken = playToken,
+                                    durationMs = streamer.durationMs,
                                     bassEnergy = telemetry.bassE,
-                                    lufsS = telemetry.lufsS,
                                     tokens = tokens,
                                     alpha = panelAlpha,
                                     onExpand = { showNowPlaying = true },
-                                    onPlayPause = { isPlaying = !isPlaying; streamer.isPaused = !isPlaying }
+                                    onPlayPause = { isPlaying = !isPlaying; streamer.isPaused = !isPlaying },
+                                    onPrev = {
+                                        if (PlayClock.nowMs() > 3000L || activeIdx <= 0) { streamer.seekTo(0); PlayClock.seekTo(0) }
+                                        else playTrackAt(activeIdx - 1)
+                                    },
+                                    onNext = { val n = nextIndex(activeIdx, true); if (n in tracks.indices) playTrackAt(n) },
+                                    onSeek = { ms -> streamer.seekTo(ms); PlayClock.seekTo(ms) }
                                 )
                             }
                             AuraBottomNav(currentTab, tokens, panelAlpha) {
@@ -505,7 +515,18 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                     captureActive = captureActive,
                                     levelDb = telemetry.postRmsDb,
                                     onOpenTab = { t, sub -> currentTab = t; if (sub != null) exploreSub = sub },
-                                    onTogglePlay = { isPlaying = !isPlaying; streamer.isPaused = !isPlaying }
+                                    onTogglePlay = { isPlaying = !isPlaying; streamer.isPaused = !isPlaying },
+                                    artist = if (activeRadio == null) tracks.getOrNull(activeIdx)?.artist ?: "" else null,
+                                    art = if (activeRadio == null && activeIdx >= 0) (TrackArt.get(tracks.getOrNull(activeIdx)?.uri) ?: AuraImages.get(AuraImageKind.COVER)) else null,
+                                    playToken = playToken,
+                                    durationMs = streamer.durationMs,
+                                    trackCount = tracks.size,
+                                    onSeek = { ms -> streamer.seekTo(ms); PlayClock.seekTo(ms) },
+                                    onPrev = {
+                                        if (PlayClock.nowMs() > 3000L || activeIdx <= 0) { streamer.seekTo(0); PlayClock.seekTo(0) }
+                                        else playTrackAt(activeIdx - 1)
+                                    },
+                                    onNext = { val n = nextIndex(activeIdx, true); if (n in tracks.indices) playTrackAt(n) }
                                 )
 
                                 AuraTab.EXPLORE -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
