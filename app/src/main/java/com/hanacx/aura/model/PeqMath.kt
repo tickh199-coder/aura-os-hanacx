@@ -1,5 +1,7 @@
 package com.hanacx.aura.model
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -143,6 +145,7 @@ object PeqMath {
 }
 
 /** Latest pre-DSP spectrum (32 bands = analyser bands 1,3,5…63, same scale and tilt as the post spectrum). */
+@Suppress("UNUSED_IMPORT")
 object LiveSpectrum {
-    var pre by androidx.compose.runtime.mutableStateOf(FloatArray(32))
+    var pre: FloatArray by androidx.compose.runtime.mutableStateOf(FloatArray(32))
 }
