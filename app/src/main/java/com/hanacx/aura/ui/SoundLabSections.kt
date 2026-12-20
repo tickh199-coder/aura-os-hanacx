@@ -1192,14 +1192,22 @@ fun ProCard(
     action: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    AuraGlassCard(tokens = tokens, alpha = alpha, paddingValues = PaddingValues(15.dp)) {
-        Box(Modifier.fillMaxWidth()) {
-            Box(Modifier.padding(end = if (action != null) 92.dp else 0.dp)) { AuraSectionTitle(title, subtitle, tokens) }
-            if (action != null) Box(Modifier.align(Alignment.TopEnd)) { action() }
+    // Each card eases in (fade + 14 dp rise) the first time it is ever shown; scrolling back never replays it.
+    val first = remember { CardSeen.seen.add(title) }
+    val enter = remember { androidx.compose.animation.core.Animatable(if (first) 0f else 1f) }
+    LaunchedEffect(Unit) { if (first) enter.animateTo(1f, androidx.compose.animation.core.spring(0.86f, 240f)) }
+    Box(Modifier.graphicsLayer { alpha = enter.value; translationY = (1f - enter.value) * 14.dp.toPx() }) {
+        AuraGlassCard(tokens = tokens, alpha = alpha, paddingValues = PaddingValues(15.dp)) {
+            Box(Modifier.fillMaxWidth()) {
+                Box(Modifier.padding(end = if (action != null) 92.dp else 0.dp)) { AuraSectionTitle(title, subtitle, tokens) }
+                if (action != null) Box(Modifier.align(Alignment.TopEnd)) { action() }
+            }
+            content()
         }
-        content()
     }
 }
+
+private object CardSeen { val seen = HashSet<String>() }
 
 @Composable
 fun DspSliderRow(label: String, value: Float, min: Float, max: Float, unit: String, tokens: AuraThemeTokens, onChange: (Float) -> Unit) {
@@ -1246,10 +1254,10 @@ private fun ToggleTile(label: String, active: Boolean, tokens: AuraThemeTokens, 
 private fun SmallActionPill(text: String, bg: Color, fg: Color, modifier: Modifier, onClick: () -> Unit) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     Box(
-        modifier.clip(RoundedCornerShape(8.dp))
+        modifier.bounceClick { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); onClick() }
+            .clip(RoundedCornerShape(8.dp))
             .background(bg)
             .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
-            .clickable { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); onClick() }
             .padding(horizontal = 8.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {

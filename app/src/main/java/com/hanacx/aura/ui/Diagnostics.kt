@@ -442,10 +442,10 @@ private val badC = Color(0xFFE5484D)
 private fun DiagBtn(label: String, tokens: AuraThemeTokens, modifier: Modifier = Modifier, primary: Boolean = false, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     Box(
-        modifier.clip(shape)
+        modifier.bounceClick { onClick() }.clip(shape)
             .background(if (primary) tokens.accent else tokens.elevated)
             .border(1.dp, if (primary) tokens.accent else tokens.hairline, shape)
-            .clickable { onClick() }.padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 14.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(label, color = if (primary) tokens.accentFg else tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)

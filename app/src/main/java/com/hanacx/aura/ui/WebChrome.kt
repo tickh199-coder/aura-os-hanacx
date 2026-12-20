@@ -1,7 +1,17 @@
 package com.hanacx.aura.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -140,23 +150,21 @@ fun AuraTopBar(
 @Composable
 fun AuraBottomNav(current: AuraTab, tokens: AuraThemeTokens, alpha: Float, onSelect: (AuraTab) -> Unit) {
     val icons = listOf(Icons.Outlined.Home, Icons.Outlined.GridView, Icons.Outlined.Tune, Icons.Outlined.Settings)
-    Row(
+    Box(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
             .background(tokens.elevated.copy(alpha = (alpha + 0.06f).coerceAtMost(0.95f)))
             .border(1.dp, tokens.strong, RoundedCornerShape(24.dp))
-            .padding(5.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(5.dp)
     ) {
-        AuraTab.entries.forEachIndexed { i, tab ->
-            val sel = tab == current
-            val bg by animateColorAsState(if (sel) tokens.accent else Color.Transparent, tween(220), label = "navBg")
+        SlidingPillRow(AuraTab.entries.size, AuraTab.entries.indexOf(current), tokens, Modifier.fillMaxWidth(), 4.dp, 19.dp) { i, sel ->
+            val tab = AuraTab.entries[i]
             val fg by animateColorAsState(if (sel) tokens.accentFg else tokens.textSecondary, tween(220), label = "navFg")
+            val iconScale by animateFloatAsState(if (sel) 1.16f else 1f, spring(dampingRatio = 0.4f, stiffness = 500f), label = "navIcon")
             Column(
-                Modifier.weight(1f).clip(RoundedCornerShape(19.dp)).background(bg)
-                    .clickable { onSelect(tab) }.padding(vertical = 9.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp)).bounceClick { onSelect(tab) }.padding(vertical = 9.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(icons[i], null, tint = fg, modifier = Modifier.size(20.dp))
+                Icon(icons[i], null, tint = fg, modifier = Modifier.size(20.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale })
                 Spacer(Modifier.height(3.dp))
                 Text(
                     tab.label, color = fg, fontSize = 11.sp, maxLines = 1, softWrap = false,
@@ -167,22 +175,60 @@ fun AuraBottomNav(current: AuraTab, tokens: AuraThemeTokens, alpha: Float, onSel
     }
 }
 
+/** Click with a springy press-in (scale 0.95) and release overshoot: the tactile feel of the web's .aura-ctrl buttons. */
+fun Modifier.bounceClick(enabled: Boolean = true, onClick: () -> Unit): Modifier = composed {
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val sc by animateFloatAsState(if (pressed) 0.94f else 1f, spring(dampingRatio = 0.5f, stiffness = 650f), label = "bounce")
+    this.graphicsLayer { scaleX = sc; scaleY = sc }.clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
+}
+
+/**
+ * Equal-width items with ONE accent pill that glides (spring with a little overshoot, like the web's #hx-nav-pill)
+ * to the selected item instead of each item fading its own background. The pill is drawn behind the items and its
+ * position is read in the draw phase only, so the glide never recomposes anything.
+ */
+@Composable
+fun SlidingPillRow(
+    count: Int, selected: Int, tokens: AuraThemeTokens, modifier: Modifier = Modifier,
+    gap: Dp = 4.dp, corner: Dp = 19.dp, item: @Composable (index: Int, selected: Boolean) -> Unit
+) {
+    val pos by animateFloatAsState(selected.toFloat(), spring(dampingRatio = 0.62f, stiffness = 380f), label = "pillPos")
+    Row(
+        modifier.drawBehind {
+            val g = gap.toPx()
+            val w = (size.width - g * (count - 1)) / count
+            val x = pos * (w + g)
+            val r = CornerRadius(corner.toPx())
+            for (i in 3 downTo 1) {   // soft glow under the pill
+                val e = i * 3.dp.toPx()
+                drawRoundRect(tokens.accent.copy(alpha = 0.07f), Offset(x - e, -e * 0.2f + 2.dp.toPx()), Size(w + e * 2, size.height + e * 0.8f), CornerRadius(corner.toPx() + e))
+            }
+            drawRoundRect(
+                Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(tokens.accent, Color.White, 0.22f), tokens.accent)),
+                Offset(x, 0f), Size(w, size.height), r
+            )
+            drawRoundRect(Color.White.copy(alpha = 0.28f), Offset(x + 1.dp.toPx(), 1.dp.toPx()), Size(w - 2.dp.toPx(), size.height - 2.dp.toPx()), r, style = Stroke(1.dp.toPx()))
+        },
+        horizontalArrangement = Arrangement.spacedBy(gap)
+    ) {
+        for (i in 0 until count) Box(Modifier.weight(1f)) { item(i, i == selected) }
+    }
+}
+
 /** Three equal tabs with icons: library / radio / capture. */
 @Composable
 fun ExploreSegmentedBar(current: ExploreSubTab, tokens: AuraThemeTokens, alpha: Float, onSelect: (ExploreSubTab) -> Unit) {
     val icons = listOf(Icons.Rounded.MusicNote, Icons.Rounded.Radio, Icons.Rounded.Headphones)
-    Row(
+    Box(
         Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(16.dp))
-            .background(tokens.surface.copy(alpha = alpha)).border(1.dp, tokens.hairline, RoundedCornerShape(16.dp)).padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            .background(tokens.surface.copy(alpha = alpha)).border(1.dp, tokens.hairline, RoundedCornerShape(16.dp)).padding(4.dp)
     ) {
-        ExploreSubTab.entries.forEachIndexed { i, tab ->
-            val sel = tab == current
-            val bg by animateColorAsState(if (sel) tokens.accent else Color.Transparent, tween(200), label = "segBg")
+        SlidingPillRow(ExploreSubTab.entries.size, ExploreSubTab.entries.indexOf(current), tokens, Modifier.fillMaxWidth().height(42.dp), 4.dp, 12.dp) { i, sel ->
+            val tab = ExploreSubTab.entries[i]
             val fg by animateColorAsState(if (sel) tokens.accentFg else tokens.textSecondary, tween(200), label = "segFg")
             Row(
-                Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(12.dp)).background(bg)
-                    .clickable { onSelect(tab) }.padding(horizontal = 4.dp),
+                Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).bounceClick { onSelect(tab) }.padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
             ) {
                 Icon(icons[i], null, tint = fg, modifier = Modifier.size(16.dp))

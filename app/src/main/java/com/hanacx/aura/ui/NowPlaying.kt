@@ -207,9 +207,19 @@ fun NowPlayingScreen(
         if (look.ambientOn && look.ambient > 0) {
             val a = look.ambient / 100f
             if (art != null && !look.coverBg) {
+                // Slow "breathing" drift of the blurred cover light while music plays (GPU transform only).
+                val drift = rememberInfiniteTransition(label = "ambientDrift")
+                val driftK by drift.animateFloat(0f, 1f, infiniteRepeatable(tween(26000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "driftK")
                 androidx.compose.foundation.Image(
                     art, null,
-                    Modifier.fillMaxSize().alpha(a * 0.55f * (0.8f + bass * 0.4f)).blur(60.dp),
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val k = if (isPlaying) driftK else 0f
+                        val sc = 1.14f + 0.12f * k
+                        scaleX = sc; scaleY = sc
+                        translationX = -size.width * 0.025f * k
+                        translationY = size.height * 0.02f * k
+                        rotationZ = 1.2f * k
+                    }.alpha(a * 0.55f * (0.8f + bass * 0.4f)).blur(60.dp),
                     contentScale = ContentScale.Crop
                 )
             }
