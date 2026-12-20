@@ -115,7 +115,10 @@ enum class AuroraPalette(val title: String, val c0: Color, val c1: Color, val c2
     NORTHERN("แสงเหนือ", Color(0xFF40FFAA), Color(0xFF28BEFF), Color(0xFFB070FF)),
     SUNSET("พระอาทิตย์ตก", Color(0xFFFF8E48), Color(0xFFFF488E), Color(0xFF965CFF)),
     OCEAN("มหาสมุทร", Color(0xFF28D6FF), Color(0xFF3E7AFF), Color(0xFF28F0C8)),
-    EMBER("ถ่านไฟ", Color(0xFFFFAC2A), Color(0xFFFF543E), Color(0xFFFFD47A))
+    ROSE("กุหลาบ", Color(0xFFFF6FB0), Color(0xFFD06CFF), Color(0xFFFFA58F)),
+    EMBER("ถ่านไฟ", Color(0xFFFFAC2A), Color(0xFFFF543E), Color(0xFFFFD47A)),
+    ACCENT("ตามสีเน้น", Color(0xFFD6DAE4), Color(0xFFA8AEBE), Color(0xFFF0F1F7)),      // colours derived from the accent at draw time
+    COVER("ตามปกเพลง", Color(0xFFD6DAE4), Color(0xFFA8AEBE), Color(0xFFF0F1F7))        // colours derived from the playing cover
 }
 
 data class AuraThemeTokens(

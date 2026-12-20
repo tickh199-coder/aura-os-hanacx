@@ -67,7 +67,7 @@ half4 main(float2 fragCoord) {
 """
 
 @Composable
-fun AuroraGpuBackdrop(palette: AuroraPalette, brightness: Float, bass: Float, mid: Float, high: Float) {
+fun AuroraGpuBackdrop(palette: AuroraPalette, brightness: Float, bass: Float, mid: Float, high: Float, colors: List<Color>? = null) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || brightness <= 0.01f) return
     val shader = remember { RuntimeShader(AURORA_2_AGSL) }
     // Time is integrated frame by frame so the flow speed can change live without the pattern jumping.
@@ -82,9 +82,9 @@ fun AuroraGpuBackdrop(palette: AuroraPalette, brightness: Float, bass: Float, mi
         }
     }
 
-    val c0 by animateColorAsState(palette.c0, tween(450, easing = FastOutSlowInEasing), label = "c0")
-    val c1 by animateColorAsState(palette.c1, tween(450, easing = FastOutSlowInEasing), label = "c1")
-    val c2 by animateColorAsState(palette.c2, tween(450, easing = FastOutSlowInEasing), label = "c2")
+    val c0 by animateColorAsState(colors?.getOrNull(0) ?: palette.c0, tween(450, easing = FastOutSlowInEasing), label = "c0")
+    val c1 by animateColorAsState(colors?.getOrNull(1) ?: palette.c1, tween(450, easing = FastOutSlowInEasing), label = "c1")
+    val c2 by animateColorAsState(colors?.getOrNull(2) ?: palette.c2, tween(450, easing = FastOutSlowInEasing), label = "c2")
     val sBass by animateFloatAsState(bass.coerceIn(0f, 1f), spring(stiffness = Spring.StiffnessMediumLow), label = "sb")
     val sMid by animateFloatAsState(mid.coerceIn(0f, 1f), spring(stiffness = Spring.StiffnessMediumLow), label = "sm")
     val sHigh by animateFloatAsState(high.coerceIn(0f, 1f), spring(stiffness = Spring.StiffnessMediumLow), label = "sh")
@@ -132,7 +132,7 @@ fun AuraGlassCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(18.dp)
-    val borderColor = if (activeGlow) tokens.accent.copy(alpha = 0.42f) else tokens.textPrimary.copy(alpha = 0.11f)
+    val borderColor = if (activeGlow) tokens.accent.copy(alpha = (0.42f * com.hanacx.aura.ui.AuraLook.edgeGlow / 100f).coerceAtMost(1f)) else tokens.textPrimary.copy(alpha = 0.11f)
     Box(
         modifier
             .fillMaxWidth()
@@ -141,11 +141,12 @@ fun AuraGlassCard(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        tokens.textPrimary.copy(alpha = if (tokens.isLight) 0.05f else 0.045f),
+                        tokens.textPrimary.copy(alpha = (if (tokens.isLight) 0.05f else 0.045f) * com.hanacx.aura.ui.AuraLook.gloss / 100f),
                         Color.Transparent
                     )
                 )
             )
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = (0.10f * com.hanacx.aura.ui.AuraLook.depth / 100f).coerceAtMost(0.16f)))))
             .border(1.dp, borderColor, shape)
     ) {
         // Signature R130/R131 top-edge luminous highlight line
@@ -158,7 +159,7 @@ fun AuraGlassCard(
                     Brush.horizontalGradient(
                         listOf(
                             Color.Transparent,
-                            tokens.accent.copy(alpha = if (activeGlow) 0.72f else 0.36f),
+                            tokens.accent.copy(alpha = ((if (activeGlow) 0.72f else 0.36f) * com.hanacx.aura.ui.AuraLook.edgeGlow / 100f).coerceAtMost(1f)),
                             Color.Transparent
                         )
                     )
@@ -749,8 +750,8 @@ fun AuraRotaryKnob(
             val a1 = start + norm * sweep
             val span = abs(a1 - a0)
             if (span > 0.6f) {
-                drawArc(tokens.accent.copy(alpha = (0.28f * com.hanacx.aura.ui.AuraLook.knobGlow).coerceAtMost(0.7f)), min(a0, a1), span, false, tl, sz, style = Stroke(sw * 2.2f, cap = StrokeCap.Round))
-                drawArc(tokens.accent, min(a0, a1), span, false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round))
+                drawArc((com.hanacx.aura.ui.AuraLook.knobStyle.arc ?: tokens.accent).copy(alpha = (0.28f * com.hanacx.aura.ui.AuraLook.knobGlow).coerceAtMost(0.7f)), min(a0, a1), span, false, tl, sz, style = Stroke(sw * 2.2f, cap = StrokeCap.Round))
+                drawArc(com.hanacx.aura.ui.AuraLook.knobStyle.arc ?: tokens.accent, min(a0, a1), span, false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round))
             }
             // machined cap: dark dome, concentric grooves, bright rim
             val r = size.minDimension * 0.31f
@@ -760,7 +761,7 @@ fun AuraRotaryKnob(
             drawCircle(if (active) tokens.accent.copy(alpha = 0.55f) else (com.hanacx.aura.ui.AuraLook.knobStyle.rim?.copy(alpha = 0.7f) ?: Color.White.copy(alpha = 0.16f)), r, c, style = Stroke(1.2.dp.toPx()))
             val rad = Math.toRadians(a1.toDouble())
             val dir = Offset(cos(rad).toFloat(), sin(rad).toFloat())
-            drawLine(tokens.accent, c + dir * (r * 0.50f), c + dir * (r * 0.88f), 3.6.dp.toPx(), StrokeCap.Round)
+            drawLine(com.hanacx.aura.ui.AuraLook.knobStyle.arc ?: tokens.accent, c + dir * (r * 0.50f), c + dir * (r * 0.88f), 3.6.dp.toPx(), StrokeCap.Round)
         }
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.Bottom) {

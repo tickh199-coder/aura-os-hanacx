@@ -29,6 +29,8 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import com.hanacx.aura.ui.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
@@ -102,17 +104,23 @@ fun AuraRootApp(hwSr: Int = 48000) {
         }
     }
 
-    var themeId by remember { mutableStateOf(AuraThemeId.OLED) }
-    var customAccent by remember { mutableStateOf<Color?>(null) }
-    var auroraPal by remember { mutableStateOf(AuroraPalette.NORTHERN) }
-    var auroraBright by remember { mutableFloatStateOf(0.85f) }
-    var dotGridOn by remember { mutableStateOf(true) }
-    var panelAlpha by remember { mutableFloatStateOf(0.84f) }
+    val savedTheme = remember { AuraLook.load(ctx); AuraLook.loadTheme(ctx) }
+    var themeId by remember { mutableStateOf(AuraThemeId.entries.firstOrNull { it.name == savedTheme?.theme } ?: AuraThemeId.OLED) }
+    var customAccent by remember { mutableStateOf<Color?>(savedTheme?.accent?.let { Color(it) }) }
+    var auroraPal by remember { mutableStateOf(AuroraPalette.entries.firstOrNull { it.name == savedTheme?.aurora } ?: AuroraPalette.NORTHERN) }
+    var auroraBright by remember { mutableFloatStateOf(savedTheme?.bright ?: 0.85f) }
+    var dotGridOn by remember { mutableStateOf(savedTheme?.dot ?: true) }
+    var panelAlpha by remember { mutableFloatStateOf(savedTheme?.panel ?: 0.84f) }
+    LaunchedEffect(themeId, customAccent, auroraPal, auroraBright, dotGridOn, panelAlpha) {
+        kotlinx.coroutines.delay(600)
+        AuraLook.saveTheme(ctx, themeId.name, customAccent?.toArgb(), auroraPal.name, auroraBright, dotGridOn, panelAlpha)
+    }
+    var lastTouch by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var idleDim by remember { mutableStateOf(false) }
     val uiFontScale = UiFontScale.COMPACT   // fixed at the smallest size, no picker
     val appLanguage = I18n.lang
     val i18nCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
 
-    LaunchedEffect(Unit) { AuraLook.load(i18nCtx) }
     val coverArt = TrackArt.get(TrackArt.current)
     val coverPal = rememberCoverPalette(coverArt, Color.Unspecified)
     val effAccent = if (AuraLook.coverAccent && coverArt != null && coverPal[0] != Color.Unspecified) coverPal[0] else customAccent
@@ -375,10 +383,30 @@ fun AuraRootApp(hwSr: Int = 48000) {
                 }
             }
 
-            Box(Modifier.fillMaxSize().background(tokens.chassis)) {
+            LaunchedEffect(Unit) {
+                while (true) {
+                    kotlinx.coroutines.delay(1000)
+                    idleDim = AuraLook.idleOn && themeId == AuraThemeId.OLED && System.currentTimeMillis() - lastTouch > AuraLook.idleSec * 1000L
+                }
+            }
+            val dimA by androidx.compose.animation.core.animateFloatAsState(if (idleDim) 0.72f else 0f, androidx.compose.animation.core.tween(900), label = "idleDim")
+            Box(
+                Modifier.fillMaxSize().background(tokens.chassis)
+                    .drawWithContent { drawContent(); if (dimA > 0.002f) drawRect(Color.Black.copy(alpha = dimA)) }
+                    .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) { awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial); lastTouch = System.currentTimeMillis(); if (idleDim) idleDim = false }
+                    }
+                }
+            ) {
                 AuraBackgroundImage(tokens)
                 val reactK = if (AuraLook.reactive) AuraLook.pulse / 60f else 0f
-                AuroraGpuBackdrop(auroraPal, auroraBright, telemetry.bassE * reactK, telemetry.midE * reactK, telemetry.highE * reactK)
+                val auroraCols = when (auroraPal) {
+                    AuroraPalette.ACCENT -> listOf(tokens.accent, tokens.accent.hueShift(35f), tokens.accent.hueShift(-30f, 0.6f))
+                    AuroraPalette.COVER -> if (coverArt != null && coverPal[0] != Color.Unspecified) coverPal else null
+                    else -> null
+                }
+                AuroraGpuBackdrop(auroraPal, auroraBright, telemetry.bassE * reactK, telemetry.midE * reactK, telemetry.highE * reactK, auroraCols)
                 DotMatrixGridBackdrop(tokens, enabled = dotGridOn)
 
                 Scaffold(

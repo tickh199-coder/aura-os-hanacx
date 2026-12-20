@@ -7,37 +7,89 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 
-/** Rotary-knob cap looks (cap dark, cap light, rim). */
-enum class KnobStyle(val label: String, val dark: Color, val light: Color, val rim: Color?) {
-    MATTE("ดำด้าน", Color(0xFF101014), Color(0xFF3A3A40), null),
-    ALUMINUM("อะลูมิเนียม", Color(0xFF7D8087), Color(0xFFD7DAE0), Color(0xFFEFF1F5)),
-    BRASS("ทองเหลือง", Color(0xFF6B4A12), Color(0xFFE2B253), Color(0xFFFFD98A)),
-    COPPER("ทองแดง", Color(0xFF5A2A1A), Color(0xFFD27A55), Color(0xFFFFB391)),
-    GLASS("กระจกฟ้า", Color(0xFF0E2A3A), Color(0xFF4FA8D6), Color(0xFF9BE3FF));
+/** Rotary-knob materials: cap dark/light, rim ring, arc + pointer colour (null = theme accent). */
+enum class KnobStyle(val label: String, val desc: String, val dark: Color, val light: Color, val rim: Color?, val arc: Color?) {
+    ALUMINUM("Aluminum", "อะลูมิเนียมขัด ขอบสว่าง", Color(0xFF7D8087), Color(0xFFE4E7EC), Color(0xFFEFF1F5), null),
+    MATTE("Matte black", "ดำด้านนุ่ม ลายวงละเอียด", Color(0xFF101014), Color(0xFF3A3A40), null, null),
+    CHAMPAGNE("Champagne", "ทองแชมเปญอุ่น", Color(0xFF8A6A2A), Color(0xFFF0DCA0), Color(0xFF1A1206), Color(0xFFF2C14E)),
+    ROSEGOLD("Rose gold", "โรสโกลด์ ขอบหยัก", Color(0xFF9A5E58), Color(0xFFF5D3CB), Color(0xFF3A1F1C), Color(0xFFF2A394)),
+    SAPPHIRE("Sapphire titanium", "ไทเทเนียมน้ำเงินเข้ม แสงฟ้าน้ำแข็ง", Color(0xFF111B2E), Color(0xFF55688A), Color(0xFF1B2C4A), Color(0xFF5CB8FF)),
+    EMERALD("Emerald noir", "เขียวมรกตเข้ม แสงเขียว", Color(0xFF0B1F18), Color(0xFF3F7A64), Color(0xFF123227), Color(0xFF3DE89A));
 }
 
-/** App-wide appearance options beyond the theme (music reactive, knob style, glow). Persisted. */
+/** Soft hue shift helper for derived aurora colours. */
+fun Color.hueShift(deg: Float, sat: Float = 1f, v: Float = 1f): Color {
+    val hsv = FloatArray(3); android.graphics.Color.colorToHSV(toArgb(), hsv)
+    hsv[0] = (hsv[0] + deg + 360f) % 360f; hsv[1] = (hsv[1] * sat).coerceIn(0f, 1f); hsv[2] = (hsv[2] * v).coerceIn(0f, 1f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
+/** App-wide appearance options beyond the theme itself. Everything here is persisted and wired to real drawing code. */
 object AuraLook {
     private const val P = "hx_look"
-    var coverAccent by mutableStateOf(false)      // accent follows the playing cover
-    var reactive by mutableStateOf(true)          // background light reacts to the music
-    var pulse by mutableIntStateOf(60)            // 0..100 reactive strength
+    // music reactive
+    var coverAccent by mutableStateOf(false)
+    var reactive by mutableStateOf(true)
+    var pulse by mutableIntStateOf(60)
+    var auroraSpeed by mutableIntStateOf(100)
+    // wallpaper
+    var wpOpacity by mutableIntStateOf(45)
+    var wpBlur by mutableIntStateOf(0)
+    var wpTint by mutableIntStateOf(30)
+    // OLED idle dimming
+    var idleOn by mutableStateOf(false)
+    var idleSec by mutableIntStateOf(15)
+    // premium skin (100 = as designed)
+    var gloss by mutableIntStateOf(100)
+    var edgeGlow by mutableIntStateOf(100)
+    var depth by mutableIntStateOf(100)
+    var barOpacity by mutableIntStateOf(100)
+    var skin by mutableStateOf("")
+    // knobs
     var knobStyle by mutableStateOf(KnobStyle.MATTE)
-    var knobGlow by mutableFloatStateOf(1f)       // 0..1.5 arc glow strength
-    var auroraSpeed by mutableIntStateOf(100)      // 0..250 % flow speed of the aurora
-    var skin by mutableStateOf("")                // last skin preset chip (cosmetic label)
+    var knobGlow by mutableFloatStateOf(1f)
 
     fun load(c: Context) {
         val p = c.getSharedPreferences(P, Context.MODE_PRIVATE)
-        coverAccent = p.getBoolean("ca", false); reactive = p.getBoolean("re", true)
-        pulse = p.getInt("pu", 60).coerceIn(0, 100)
+        coverAccent = p.getBoolean("ca", false); reactive = p.getBoolean("re", true); pulse = p.getInt("pu", 60).coerceIn(0, 100)
+        auroraSpeed = p.getInt("as", 100).coerceIn(0, 250)
+        wpOpacity = p.getInt("wo", 45).coerceIn(0, 100); wpBlur = p.getInt("wb", 0).coerceIn(0, 40); wpTint = p.getInt("wt", 30).coerceIn(0, 90)
+        idleOn = p.getBoolean("io", false); idleSec = p.getInt("is", 15).coerceIn(5, 120)
+        gloss = p.getInt("gl", 100).coerceIn(0, 150); edgeGlow = p.getInt("eg", 100).coerceIn(0, 150)
+        depth = p.getInt("dp", 100).coerceIn(0, 150); barOpacity = p.getInt("bo", 100).coerceIn(20, 100)
+        skin = p.getString("sk", "") ?: ""
         knobStyle = KnobStyle.entries.firstOrNull { it.name == p.getString("ks", "") } ?: KnobStyle.MATTE
-        knobGlow = p.getFloat("kg", 1f).coerceIn(0f, 1.5f); skin = p.getString("sk", "") ?: ""; auroraSpeed = p.getInt("as", 100).coerceIn(0, 250)
+        knobGlow = p.getFloat("kg", 1f).coerceIn(0f, 1.5f)
     }
     fun save(c: Context) {
-        c.getSharedPreferences(P, Context.MODE_PRIVATE).edit().putBoolean("ca", coverAccent).putBoolean("re", reactive)
-            .putInt("pu", pulse).putString("ks", knobStyle.name).putFloat("kg", knobGlow).putString("sk", skin).putInt("as", auroraSpeed).apply()
+        c.getSharedPreferences(P, Context.MODE_PRIVATE).edit()
+            .putBoolean("ca", coverAccent).putBoolean("re", reactive).putInt("pu", pulse).putInt("as", auroraSpeed)
+            .putInt("wo", wpOpacity).putInt("wb", wpBlur).putInt("wt", wpTint)
+            .putBoolean("io", idleOn).putInt("is", idleSec)
+            .putInt("gl", gloss).putInt("eg", edgeGlow).putInt("dp", depth).putInt("bo", barOpacity).putString("sk", skin)
+            .putString("ks", knobStyle.name).putFloat("kg", knobGlow).apply()
     }
-    fun reset(c: Context) { coverAccent = false; reactive = true; pulse = 60; knobStyle = KnobStyle.MATTE; knobGlow = 1f; skin = ""; auroraSpeed = 100; save(c) }
+    fun resetSkin(c: Context) { gloss = 100; edgeGlow = 100; depth = 100; barOpacity = 100; skin = ""; save(c) }
+    fun reset(c: Context) {
+        coverAccent = false; reactive = true; pulse = 60; auroraSpeed = 100
+        wpOpacity = 45; wpBlur = 0; wpTint = 30; idleOn = false; idleSec = 15
+        knobStyle = KnobStyle.MATTE; knobGlow = 1f; resetSkin(c)
+    }
+
+    /** Theme choices survive a process kill. Stored as plain prefs; values are validated on load. */
+    class ThemeSnap(val theme: String, val accent: Int?, val aurora: String, val bright: Float, val dot: Boolean, val panel: Float)
+    fun loadTheme(c: Context): ThemeSnap? {
+        val p = c.getSharedPreferences(P, Context.MODE_PRIVATE)
+        if (!p.contains("th_theme")) return null
+        return ThemeSnap(p.getString("th_theme", "") ?: "", if (p.contains("th_acc")) p.getInt("th_acc", 0) else null,
+            p.getString("th_aur", "") ?: "", p.getFloat("th_br", 0.85f).coerceIn(0f, 1f), p.getBoolean("th_dot", true), p.getFloat("th_pa", 0.84f).coerceIn(0.2f, 1f))
+    }
+    fun saveTheme(c: Context, theme: String, accent: Int?, aurora: String, bright: Float, dot: Boolean, panel: Float) {
+        c.getSharedPreferences(P, Context.MODE_PRIVATE).edit().putString("th_theme", theme).putString("th_aur", aurora)
+            .putFloat("th_br", bright).putBoolean("th_dot", dot).putFloat("th_pa", panel).apply {
+                if (accent != null) putInt("th_acc", accent) else remove("th_acc")
+            }.apply()
+    }
 }

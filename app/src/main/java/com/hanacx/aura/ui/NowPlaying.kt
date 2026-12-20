@@ -260,7 +260,7 @@ fun NowPlayingScreen(
                 val pal = rememberCoverPalette(art, tokens.accent)
                 val stagePanel = when (look.stageBg) { 0 -> null; 1 -> pal[0].copy(alpha = 0.28f); else -> STAGE_BGS[(look.stageBg - 2).coerceIn(0, STAGE_BGS.size - 1)] }
                 CoverStage(
-                    CoverStyle.of(look.coverStyle), art, radioLogo, isPlaying, bass, look.coverMotion, pal, stagePanel, tokens,
+                    CoverStyle.of(look.coverStyle), art, radioLogo, isPlaying, bass * (if (AuraLook.reactive) AuraLook.pulse / 60f else 0f), look.coverMotion, pal, stagePanel, tokens,
                     Modifier.fillMaxWidth(0.78f)
                 )
                 Spacer(Modifier.height(14.dp))

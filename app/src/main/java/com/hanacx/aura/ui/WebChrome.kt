@@ -69,7 +69,7 @@ fun AuraTopBar(
 ) {
     BoxWithConstraints(
         Modifier.fillMaxWidth().statusBarsPadding()
-            .background(tokens.surface.copy(alpha = (panelAlpha + 0.08f).coerceAtMost(0.96f)))
+            .background(tokens.surface.copy(alpha = ((panelAlpha + 0.08f).coerceAtMost(0.96f) * AuraLook.barOpacity / 100f)))
             .drawBehind {
                 drawLine(tokens.hairline, androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height), 1f)
             }
@@ -85,7 +85,11 @@ fun AuraTopBar(
                     .background(tokens.elevated)
                     .border(1.dp, if (faultBypass) RedFault else tokens.strong, RoundedCornerShape(11.dp)),
                 contentAlignment = Alignment.Center
-            ) { Text("HX", color = tokens.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, maxLines = 1) }
+            ) {
+                val brand = AuraImages.get(AuraImageKind.BRAND)
+                if (brand != null) androidx.compose.foundation.Image(brand, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                else Text("HX", color = tokens.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, maxLines = 1)
+            }
 
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -152,7 +156,7 @@ fun AuraBottomNav(current: AuraTab, tokens: AuraThemeTokens, alpha: Float, onSel
     val icons = listOf(Icons.Outlined.Home, Icons.Outlined.GridView, Icons.Outlined.Tune, Icons.Outlined.Settings)
     Box(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-            .background(tokens.elevated.copy(alpha = (alpha + 0.06f).coerceAtMost(0.95f)))
+            .background(tokens.elevated.copy(alpha = ((alpha + 0.06f).coerceAtMost(0.95f) * AuraLook.barOpacity / 100f)))
             .border(1.dp, tokens.strong, RoundedCornerShape(24.dp))
             .padding(5.dp)
     ) {
