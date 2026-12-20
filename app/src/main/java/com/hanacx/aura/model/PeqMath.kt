@@ -141,3 +141,8 @@ object PeqMath {
         return if (peak > 0.05f) -min(peak, 18f) else 0f
     }
 }
+
+/** Latest pre-DSP spectrum (32 bands = analyser bands 1,3,5…63, same scale and tilt as the post spectrum). */
+object LiveSpectrum {
+    var pre by androidx.compose.runtime.mutableStateOf(FloatArray(32))
+}

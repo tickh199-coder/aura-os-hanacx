@@ -444,6 +444,8 @@ private fun AnalyzerContainerCard(
     var showPhase by remember { mutableStateOf(false) }
     var showDyn by remember { mutableStateOf(true) }
     var showRes by remember { mutableStateOf(true) }
+    var distill by remember { mutableStateOf(true) }
+    var showReal by remember { mutableStateOf(true) }
     val phase = remember(dsp) { if (showPhase) PeqMath.phaseResponse(dsp) else null }
     val specNow by rememberUpdatedState(spectrum64)
     val res = remember { mutableStateListOf<Pair<Float, Float>>() }
@@ -522,6 +524,8 @@ private fun AnalyzerContainerCard(
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(
+                    Triple("DISTILL", distill, Color(0xFF22D3EE)),
+                    Triple("REAL", showReal, Color(0xFFFFFFFF)),
                     Triple("PHASE", showPhase, Color(0xFFA78BFA)),
                     Triple("DYNAMIC", showDyn, Color(0xFFF472B6)),
                     Triple("RESONANCE", showRes, Color(0xFFFF5470))
@@ -530,12 +534,11 @@ private fun AnalyzerContainerCard(
                         Modifier.clip(RoundedCornerShape(99.dp))
                             .background(if (on) c.copy(alpha = 0.20f) else tokens.elevated)
                             .border(1.dp, if (on) c else tokens.hairline, RoundedCornerShape(99.dp))
-                            .clickable { when (lbl) { "PHASE" -> showPhase = !showPhase; "DYNAMIC" -> showDyn = !showDyn; else -> showRes = !showRes } }
+                            .clickable { when (lbl) { "DISTILL" -> distill = !distill; "REAL" -> showReal = !showReal; "PHASE" -> showPhase = !showPhase; "DYNAMIC" -> showDyn = !showDyn; else -> showRes = !showRes } }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) { Text(lbl, color = if (on) c else tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
                 }
                 Spacer(Modifier.weight(1f))
-                Text("NATURAL PHASE • 64-bit", color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp, modifier = Modifier.align(Alignment.CenterVertically))
             }
             Spacer(Modifier.height(8.dp))
             InteractivePeqCanvas(
@@ -550,7 +553,8 @@ private fun AnalyzerContainerCard(
                 dynBands = if (showDyn && dsp.deqMasterOn) dsp.dynBands else emptyList(),
                 dynGainsDb = floatArrayOf(telemetry.deqDg0, telemetry.deqDg1, telemetry.deqDg2, telemetry.deqDg3),
                 phaseDeg = phase,
-                resonances = if (showRes) res.toList() else emptyList()
+                resonances = if (showRes) res.toList() else emptyList(),
+                distill = distill, showReal = showReal, preAmpDb = telemetry.preAmpDb
             )
             if (showRes && res.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))

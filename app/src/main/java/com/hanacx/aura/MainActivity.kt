@@ -223,7 +223,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
             LaunchedEffect(tracks) { LibraryStore.save(ctx, tracks) }
             LaunchedEffect(isPlaying, playToken) { PlayClock.update(isPlaying) }
 
-            val tel = remember { FloatArray(160) }
+            val tel = remember { FloatArray(192) }
             val engineInfoBuf = remember { FloatArray(12) }
             // New array instances every frame: Compose must see a changed parameter, otherwise the analyzer / scope
             // composables are skipped and only repaint while the user is touching them.
@@ -242,6 +242,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                         eqCurve = tel.copyOfRange(16, 48)
                         spectrum64 = tel.copyOfRange(48, 112)
                         scopeXy32 = tel.copyOfRange(128, 160)
+                        LiveSpectrum.pre = tel.copyOfRange(160, 192)
                     }
                     if (frameTick % 15 == 0) {
                         routeInfo = readAudioRouteSnapshot(ctx, engineInfoBuf)

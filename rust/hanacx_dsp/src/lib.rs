@@ -2,8 +2,10 @@ mod convolver;
 use std::f64::consts::{LN_2, PI, SQRT_2};
 
 pub const MAX_PEQ_BANDS: usize = 32;
-pub const TELEMETRY_LEN: usize = 160;
+pub const TELEMETRY_LEN: usize = 192;
 pub const SPEC_BANDS: usize = 64;
+/// Pre-DSP spectrum = every second analyser band (index 2k+1), reported in telemetry[160..192].
+pub const PRE_BANDS: usize = 32;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -425,6 +427,7 @@ pub struct HanacxEngine {
     lufs_m: f32, lufs_s: f32, lufs_i: f32, lufs_src_s: f32, auto_norm_db: f64,
     dc_x1: [f64; 2], dc_y1: [f64; 2],
     spec_bp: [Biquad64; SPEC_BANDS], spec_env: [f64; SPEC_BANDS],
+    pre_bp: [Biquad64; PRE_BANDS], pre_env: [f64; PRE_BANDS],
     spec_fc: [f64; SPEC_BANDS], spec_ca: [f64; SPEC_BANDS], spec_cr: [f64; SPEC_BANDS],
     fault_bypass: bool,
     ir: Option<Box<convolver::Convolver>>, ir_on: bool, ir_mix: f32, ir_wet_gain: f32,
@@ -483,6 +486,7 @@ impl HanacxEngine {
             lufs_m: -120.0, lufs_s: -120.0, lufs_i: -120.0, lufs_src_s: -120.0, auto_norm_db: 0.0,
             dc_x1: [0.0; 2], dc_y1: [0.0; 2],
             spec_bp: [Biquad64::default(); SPEC_BANDS], spec_env: [0.0; SPEC_BANDS],
+            pre_bp: [Biquad64::default(); PRE_BANDS], pre_env: [0.0; PRE_BANDS],
             spec_fc: [0.0; SPEC_BANDS], spec_ca: [0.0; SPEC_BANDS], spec_cr: [0.0; SPEC_BANDS],
             fault_bypass: false, ir: None, ir_on: false, ir_mix: 1.0, ir_wet_gain: 1.0,
         };
@@ -504,6 +508,7 @@ impl HanacxEngine {
             let t = idx as f64 / (SPEC_BANDS - 1) as f64;
             let fc = 25.0 * (18000.0 / 25.0_f64).powf(t);
             eng.spec_bp[idx].set(6, fc, 0.0, 4.2, fs);
+            if idx % 2 == 1 { eng.pre_bp[idx / 2].set(6, fc, 0.0, 4.2, fs); }
             // Envelope ballistics scale with the band: slow enough to smooth the rectified ripple of low bands
             // (2*fc), fast enough to stay lively at the top. attack ~ max(3 ms, 1/fc), release ~ max(90 ms, 4/fc).
             eng.spec_fc[idx] = fc;
@@ -778,6 +783,14 @@ impl HanacxEngine {
                 in_l = dl; in_r = dr;
             }
             sum_pre += in_l * in_l + in_r * in_r;
+            {
+                let mono_in = 0.5 * (in_l + in_r);
+                for s in 0..PRE_BANDS {
+                    let bp = self.pre_bp[s].process_mono(mono_in).abs();
+                    let c = if bp > self.pre_env[s] { self.spec_ca[2 * s + 1] } else { self.spec_cr[2 * s + 1] };
+                    self.pre_env[s] += (bp - self.pre_env[s]) * c;
+                }
+            }
 
             let (k1l, k1r) = self.k1_pre.process(in_l, in_r);
             let (kl, kr) = self.k2_pre.process(k1l, k1r);
@@ -1016,6 +1029,7 @@ impl HanacxEngine {
         for f in [&mut self.mud, &mut self.bass, &mut self.mid, &mut self.treble, &mut self.clarity] { f.flush(); }
         for b in 0..peq_cnt { self.peq[b].flush(); }
         for s in 0..SPEC_BANDS { self.spec_bp[s].flush(); }
+        for s in 0..PRE_BANDS { self.pre_bp[s].flush(); }
 
         let n2 = (frames.max(1) * 2) as f64;
         let post_rms_db = (10.0 * (sum_post / n2 + 1e-12).log10()) as f32;
@@ -1066,6 +1080,12 @@ impl HanacxEngine {
         out_tel[120] = self.deq_dg[2] as f32;
         out_tel[121] = self.deq_dg[3] as f32;
         out_tel[122] = self.auto_norm_db as f32;
+        for s in 0..PRE_BANDS {
+            let k = 2 * s + 1;
+            let lvl = 20.0 * (self.pre_env[s] * std::f64::consts::FRAC_PI_2 + 1e-9).log10();
+            let tilt = 4.5 * (self.spec_fc[k] / 1000.0).log2();
+            out_tel[160 + s] = (((lvl + tilt) + 84.0) / 78.0).clamp(0.0, 1.0) as f32;
+        }
         for i in 123..128 { out_tel[i] = 0.0; }
         for j in 0..16 {
             out_tel[128 + j * 2] = scope_l[j];
@@ -1380,5 +1400,25 @@ mod tests {
     #[test]
     fn params_layout_matches_cpp_header() {
         assert_eq!(std::mem::size_of::<HanacxDspParams>(), 1072);
+    }
+
+    #[test]
+    fn pre_spectrum_tracks_post_when_flat() {
+        let mut eng = HanacxEngine::new(FS as u32);
+        let mut p = HanacxDspParams::default();
+        p.stems = [StemCfg { gain_db: 0.0, mute: 0, solo: 0 }; 4];
+        eng.update_params(&p);
+        let mut tel = [0.0f32; TELEMETRY_LEN];
+        for blk in 0..40 {
+            let mut buf = vec![0.0f32; 2 * 2400];
+            for n in 0..2400 { let v = (2.0 * PI * 1000.0 * (blk * 2400 + n) as f64 / FS).sin() as f32 * 0.3; buf[2 * n] = v; buf[2 * n + 1] = v; }
+            eng.process_block(&mut buf, 2400, &mut tel);
+        }
+        let mut best = 0usize;
+        for k in 0..PRE_BANDS { if tel[160 + k] > tel[160 + best] { best = k; } }
+        let fc = 25.0 * (18000.0f64 / 25.0).powf((2 * best + 1) as f64 / 63.0);
+        assert!(fc > 700.0 && fc < 1400.0, "pre peak at {} Hz", fc);
+        let post = tel[48 + 2 * best + 1]; let pre = tel[160 + best];
+        assert!((post - pre).abs() * 78.0 < 4.0, "flat delta {} dB", (post - pre) * 78.0);
     }
 }

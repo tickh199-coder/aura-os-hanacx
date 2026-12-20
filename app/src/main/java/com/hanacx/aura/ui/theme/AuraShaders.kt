@@ -212,12 +212,17 @@ fun InteractivePeqCanvas(
     dynBands: List<DynEqBand> = emptyList(),
     dynGainsDb: FloatArray = FloatArray(0),
     phaseDeg: FloatArray? = null,
-    resonances: List<Pair<Float, Float>> = emptyList()   // (frequency Hz, prominence dB)
+    resonances: List<Pair<Float, Float>> = emptyList(),   // (frequency Hz, prominence dB)
+    distill: Boolean = false,       // spectrum is contained by the set curve; anything beyond it is drawn as red spikes
+    showReal: Boolean = false,      // measured post-pre response vs the set curve
+    preAmpDb: Float = 0f
 ) {
     val haptic = LocalHapticFeedback.current
     val logMin = ln(20f)
     val logMax = ln(20000f)
     val peakHold = remember { FloatArray(64) }
+    val realSm = remember { FloatArray(32) }
+    val devSm = remember { FloatArray(32) }
     val wallAnim = rememberInfiniteTransition(label = "wall")
     val sweep by wallAnim.animateFloat(0f, 1f, infiniteRepeatable(tween(3800, easing = LinearEasing)), label = "sweep")
     val bandCurves = remember(bands) { bands.map { if (it.enabled) PeqMath.bandResponse(it, 96) else null } }
@@ -327,10 +332,28 @@ fun InteractivePeqCanvas(
         val count = min(64, spectrum64.size)
         if (count >= 2) {
             val sx = FloatArray(count) { (it + 0.5f) / count * size.width }
+            val preSp = LiveSpectrum.pre
+            val preOk = distill && preSp.size >= 32 && spectrum64.size >= 64 && preSp.average() > 0.05
+            val spikes = BooleanArray(count); val rawY = FloatArray(count)
             val sy = FloatArray(count) { i ->
                 val mag = spectrum64[i].coerceIn(0f, 1f)
                 peakHold[i] = max(mag, peakHold[i] * 0.965f)
-                size.height - mag * size.height * 0.80f
+                var shown = mag
+                rawY[i] = size.height - mag * size.height * 0.80f
+                if (preOk) {
+                    // ceiling = what the input spectrum plus the curve we set predicts (+2 dB of tolerance)
+                    val fc = 25f * (18000f / 25f).pow(i / 63f)
+                    val cx = ((ln(fc) - logMin) / (logMax - logMin)).coerceIn(0f, 1f) * (curveDb32.size - 1)
+                    val c0 = cx.toInt().coerceIn(0, curveDb32.size - 1); val c1 = min(c0 + 1, curveDb32.size - 1)
+                    val exp = curveDb32[c0] + (curveDb32[c1] - curveDb32[c0]) * (cx - c0) + preAmpDb
+                    val pf = ((i - 1) / 2f).coerceIn(0f, 31f); val p0 = pf.toInt(); val p1 = min(p0 + 1, 31)
+                    val pre = preSp[p0] + (preSp[p1] - preSp[p0]) * (pf - p0)
+                    if (pre > 0.03f) {
+                        val ceiling = (pre + (exp + 2f) / 78f).coerceIn(0f, 1f)
+                        if (mag > ceiling) { shown = ceiling; spikes[i] = true }
+                    }
+                }
+                size.height - shown * size.height * 0.80f
             }
             val area = Path(); val top = Path()
             area.moveTo(0f, size.height); area.lineTo(sx[0], sy[0]); top.moveTo(sx[0], sy[0])
@@ -349,6 +372,14 @@ fun InteractivePeqCanvas(
                 if (i == 0) peakTrace.moveTo(sx[i], py) else peakTrace.lineTo(sx[i], py)
             }
             drawPath(peakTrace, tokens.accent.copy(alpha = 0.85f), style = Stroke(width = 0.9.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 5f))))
+            // what the system did beyond the setting (limiter / dynamics / loudness / resonances): red spikes over the contained mass
+            if (preOk) {
+                val bw = size.width / count * 0.8f
+                for (i in 0 until count) if (spikes[i] && rawY[i] < sy[i] - 1.5f) {
+                    drawRoundRect(Color(0xFFFF4D6A).copy(alpha = 0.85f), Offset(sx[i] - bw / 2f, rawY[i]), Size(bw, sy[i] - rawY[i]), androidx.compose.ui.geometry.CornerRadius(bw / 2f))
+                    drawCircle(Color.White, 1.6.dp.toPx(), Offset(sx[i], rawY[i]))
+                }
+            }
         }
 
         listOf(0.12f, 0.31f, 0.5f, 0.69f, 0.88f).forEachIndexed { idx, ry ->
@@ -378,6 +409,44 @@ fun InteractivePeqCanvas(
         drawPath(fillPath, tokens.accent.copy(alpha = 0.66f))
         drawPath(path, tokens.accent.copy(alpha = 0.35f), style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round))
         drawPath(path, androidx.compose.ui.graphics.lerp(tokens.accent, Color.White, 0.35f), style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round))
+
+        // REAL: measured response (post / pre spectrum, minus the pre-amp) over the set curve. The ribbon between them
+        // is the system acting: pink = it pushed above the setting, cyan = it pulled below it.
+        val preLive = LiveSpectrum.pre
+        if (showReal && preLive.size >= 32 && spectrum64.size >= 64 && preLive.average() > 0.05) {
+            val rp = Path(); var started = false
+            var worst = 0f; var worstF = 0f
+            for (k in 0 until 32) {
+                val bi = 2 * k + 1
+                val fc = 25f * (18000f / 25f).pow(bi / 63f)
+                val xn = ((ln(fc) - logMin) / (logMax - logMin)).coerceIn(0f, 1f)
+                val cx = xn * (curveDb32.size - 1)
+                val c0 = cx.toInt().coerceIn(0, curveDb32.size - 1); val c1 = min(c0 + 1, curveDb32.size - 1)
+                val expected = curveDb32[c0] + (curveDb32[c1] - curveDb32[c0]) * (cx - c0)
+                val valid = preLive[k] > 0.03f && spectrum64[bi] > 0.03f
+                val target = if (valid) ((spectrum64[bi] - preLive[k]) * 78f - preAmpDb).coerceIn(-18f, 18f) else expected
+                realSm[k] += (target - realSm[k]) * (if (target > realSm[k]) 0.30f else 0.12f)
+                val dev = realSm[k] - expected
+                devSm[k] += (dev - devSm[k]) * 0.25f
+                val x = xn * size.width
+                val yR = midY - (softDb(realSm[k]) / 16f) * (size.height * 0.38f)
+                val yE = midY - (softDb(expected) / 16f) * (size.height * 0.38f)
+                val d = devSm[k]
+                if (abs(d) > 1.2f) {
+                    val c = if (d > 0) Color(0xFFFF4D9A) else Color(0xFF22D3EE)
+                    val bw = size.width / 32f * 0.78f
+                    drawRoundRect(c.copy(alpha = (abs(d) / 7f).coerceIn(0.12f, 0.75f)), Offset(x - bw / 2f, min(yR, yE)), Size(bw, abs(yR - yE).coerceAtLeast(2f)), androidx.compose.ui.geometry.CornerRadius(bw / 2f))
+                }
+                if (abs(d) > abs(worst)) { worst = d; worstF = fc }
+                if (!started) { rp.moveTo(x, yR); started = true } else rp.lineTo(x, yR)
+            }
+            drawPath(rp, Color.White.copy(alpha = 0.25f), style = Stroke(6.dp.toPx(), cap = StrokeCap.Round))
+            drawPath(rp, Color.White.copy(alpha = 0.95f), style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round))
+            if (abs(worst) > 2.5f) {
+                val fT = if (worstF >= 1000f) "%.1fk".format(worstF / 1000f) else "${worstF.roundToInt()}"
+                drawContext.canvas.nativeCanvas.drawText("${if (worst > 0) "ระบบดันเกิน" else "ระบบดึงลง"} ${"%+.1f".format(worst)} dB @ $fT", 12f, 26f, textPaint)
+            }
+        }
 
         // Every enabled band's own response in its colour (selected one filled), like a pro parametric EQ.
         bandCurves.forEachIndexed { i, br ->
