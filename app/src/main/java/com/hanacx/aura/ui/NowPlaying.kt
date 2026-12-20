@@ -51,6 +51,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
+val STAGE_BGS = listOf(Color(0xFF1B1D24), Color(0xFF2A1B3D), Color(0xFF14323A), Color(0xFF3B2416), Color(0xFFEDE6D6))
+
 /** Now-Playing "transparency / background" settings (same names, ranges and defaults as the web drawer). */
 object NowPlayingLook {
     private const val P = "hx_np"
@@ -65,6 +67,9 @@ object NowPlayingLook {
     var lyricsOn by mutableStateOf(true)
     var vuOn by mutableStateOf(false)
     var lufsOn by mutableStateOf(false)
+    var coverStyle by mutableStateOf("picdisc")
+    var coverMotion by mutableStateOf(true)
+    var stageBg by mutableIntStateOf(0)           // 0 none · 1 auto (from cover) · 2.. preset colours
 
     fun load(ctx: Context) {
         val p = ctx.getSharedPreferences(P, Context.MODE_PRIVATE)
@@ -79,18 +84,23 @@ object NowPlayingLook {
         lyricsOn = p.getBoolean("ly", true)
         vuOn = p.getBoolean("vu2", false)
         lufsOn = p.getBoolean("lu2", false)
+        coverStyle = p.getString("cs", "picdisc") ?: "picdisc"
+        coverMotion = p.getBoolean("cm", true)
+        stageBg = p.getInt("sb", 0).coerceIn(0, STAGE_BGS.size + 1)
     }
 
     fun save(ctx: Context) {
         ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit()
             .putInt("lg", lyricsGlass).putInt("op", npOpacity).putBoolean("cb", clearBehind)
             .putBoolean("ao", ambientOn).putInt("am", ambient).putBoolean("cv", coverBg)
-            .putInt("ci", coverInt).putInt("cl", coverBlur).putBoolean("ly", lyricsOn).putBoolean("vu2", vuOn).putBoolean("lu2", lufsOn).apply()
+            .putInt("ci", coverInt).putInt("cl", coverBlur).putBoolean("ly", lyricsOn).putBoolean("vu2", vuOn).putBoolean("lu2", lufsOn)
+            .putString("cs", coverStyle).putBoolean("cm", coverMotion).putInt("sb", stageBg).apply()
     }
 
     fun reset(ctx: Context) {
         lyricsGlass = 22; npOpacity = 100; clearBehind = false; ambientOn = true; ambient = 45
         coverBg = false; coverInt = 85; coverBlur = 14; vuOn = false; lufsOn = false
+        coverStyle = "picdisc"; coverMotion = true; stageBg = 0
         save(ctx)
     }
 }
@@ -246,31 +256,13 @@ fun NowPlayingScreen(
 
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                 Spacer(Modifier.height(6.dp))
-                // cover / vinyl
-                if (art != null) {
-                    Box(
-                        Modifier.fillMaxWidth(0.72f).aspectRatio(1f)
-                            .graphicsLayer { val s = 1f + bass * 0.03f; scaleX = s; scaleY = s }
-                            .clip(RoundedCornerShape(22.dp))
-                            .border(1.dp, tokens.strong, RoundedCornerShape(22.dp))
-                    ) { androidx.compose.foundation.Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                } else {
-                    Box(
-                        Modifier.size(200.dp)
-                            .graphicsLayer { val s = 1f + bass * 0.14f; scaleX = s; scaleY = s }
-                            .rotate(if (isPlaying) spin else 0f)
-                            .clip(CircleShape).background(Color(0xFF0A0A0E)).border(2.dp, tokens.strong, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(Modifier.size(170.dp).clip(CircleShape).border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape))
-                        Box(Modifier.size(136.dp).clip(CircleShape).border(1.dp, Color.White.copy(alpha = 0.07f), CircleShape))
-                        Box(Modifier.size(100.dp).clip(CircleShape).border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape))
-                        Box(Modifier.size(if (radioLogo != null) 92.dp else 68.dp).clip(CircleShape).background(tokens.accent), contentAlignment = Alignment.Center) {
-                            if (radioLogo != null) androidx.compose.foundation.Image(radioLogo, null, Modifier.fillMaxSize().background(Color.White), contentScale = ContentScale.Fit)
-                            else Box(Modifier.size(16.dp).clip(CircleShape).background(tokens.chassis))
-                        }
-                    }
-                }
+                // cover stage (16 designs)
+                val pal = rememberCoverPalette(art, tokens.accent)
+                val stagePanel = when (look.stageBg) { 0 -> null; 1 -> pal[0].copy(alpha = 0.28f); else -> STAGE_BGS[(look.stageBg - 2).coerceIn(0, STAGE_BGS.size - 1)] }
+                CoverStage(
+                    CoverStyle.of(look.coverStyle), art, radioLogo, isPlaying, bass, look.coverMotion, pal, stagePanel, tokens,
+                    Modifier.fillMaxWidth(0.78f)
+                )
                 Spacer(Modifier.height(14.dp))
                 Text(title, color = tokens.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(3.dp))
@@ -377,25 +369,44 @@ fun NowPlayingScreen(
             }
         }
 
-        // ---------- 3-dot menu ----------
+        // ---------- 3-dot menu: drill-in pages (root list -> page, back button) ----------
         if (menu) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).pointerInput(Unit) { detectTapGestures { menu = false } })
+            var page by remember { mutableStateOf("root") }
+            val closeMenu = { menu = false; page = "root" }
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).pointerInput(Unit) { detectTapGestures { closeMenu() } })
             Column(
                 Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 52.dp, end = 12.dp, start = 12.dp)
-                    .widthIn(max = 360.dp).fillMaxWidth()
-                    .heightIn(max = 640.dp)
-                    .clip(RoundedCornerShape(20.dp)).background(tokens.elevated)
-                    .border(1.dp, tokens.strong, RoundedCornerShape(20.dp))
+                    .widthIn(max = 380.dp).fillMaxWidth()
+                    .heightIn(max = 660.dp)
+                    .clip(RoundedCornerShape(22.dp)).background(tokens.elevated)
+                    .border(1.dp, tokens.strong, RoundedCornerShape(22.dp))
                     .pointerInput(Unit) { detectTapGestures { } }
                     .verticalScroll(rememberScrollState()).padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                @Composable fun head(t: String) = Text(t, color = tokens.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                @Composable fun item(icon: androidx.compose.ui.graphics.vector.ImageVector, t: String, onClick: () -> Unit) {
+                @Composable fun item(icon: androidx.compose.ui.graphics.vector.ImageVector, t: String, sub: String? = null, chevron: Boolean = false, onClick: () -> Unit) {
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(vertical = 9.dp, horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) { Icon(icon, null, tint = tokens.textSecondary, modifier = Modifier.size(18.dp)); Text(t, color = tokens.textPrimary, fontSize = 13.sp) }
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tokens.surface.copy(alpha = 0.5f)).bounceClick(onClick = onClick).padding(vertical = 11.dp, horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(tokens.accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                            Icon(icon, null, tint = tokens.accent, modifier = Modifier.size(18.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(t, color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            if (sub != null) Text(sub, color = tokens.textMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (chevron) Icon(Icons.Rounded.ChevronRight, null, tint = tokens.textMuted, modifier = Modifier.size(18.dp))
+                    }
+                }
+                @Composable fun back(t: String) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(34.dp).clip(CircleShape).background(tokens.surface).bounceClick { page = "root" }, contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.ArrowBack, null, tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text(t, color = tokens.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
                 @Composable fun toggle(t: String, v: Boolean, on: (Boolean) -> Unit) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -416,50 +427,139 @@ fun NowPlayingScreen(
                         )
                     }
                 }
+                @Composable fun chip(t: String, sel: Boolean, onClick: () -> Unit) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(10.dp)).background(if (sel) tokens.accent else tokens.surface)
+                            .border(1.dp, if (sel) tokens.accent else tokens.strong, RoundedCornerShape(10.dp))
+                            .bounceClick(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) { Text(t, color = if (sel) tokens.accentFg else tokens.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                }
 
-                head("เพลง")
-                item(Icons.Rounded.LibraryAdd, "เพิ่มเพลง") { menu = false; onAddSongs() }
-                item(Icons.Rounded.FolderOpen, "สแกนโฟลเดอร์") { menu = false; onScanFolder() }
-
-                head("เนื้อเพลง")
-                toggle("แสดงเนื้อเพลง", look.lyricsOn) { look.lyricsOn = it }
-                item(Icons.Rounded.Description, "เลือกไฟล์ .lrc / .txt") { menu = false; lrcPicker.launch(arrayOf("*/*")) }
-                item(Icons.Rounded.Search, "ค้นหาเนื้อเพลงออนไลน์ (LRCLIB)") {
-                    menu = false
-                    if (track == null) status = "ค้นหาออนไลน์ใช้กับเพลงในคลังเท่านั้น"
-                    else {
-                        status = "กำลังค้นหา…"
-                        scope.launch {
-                            val r = OnlineLyrics.fetch(ctx, key, track.title, track.artist)
-                            status = if (r == null) "ไม่พบเนื้อเพลงออนไลน์ (หรือไม่มีอินเทอร์เน็ต)" else ""
+                when (page) {
+                    "root" -> {
+                        Text("เมนูหน้าเพลง", color = tokens.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        item(Icons.Rounded.Album, "ปก", "${CoverStyle.of(look.coverStyle).label} · ${if (look.coverMotion) "เคลื่อนไหว" else "นิ่ง"}", true) { page = "cover" }
+                        item(Icons.Rounded.LibraryMusic, "เพลง", "เพิ่มเพลง · สแกนโฟลเดอร์", true) { page = "songs" }
+                        item(Icons.Rounded.Lyrics, "เนื้อเพลง", if (look.lyricsOn) "เปิดอยู่ · ไฟล์ .lrc / ออนไลน์" else "ปิดอยู่", true) { page = "lyrics" }
+                        item(Icons.Rounded.Opacity, "ความโปร่งใส", "กล่องเนื้อเพลง ${look.lyricsGlass}% · พื้นหลัง ${look.npOpacity}%", true) { page = "transp" }
+                        item(Icons.Rounded.PlayCircle, "เครื่องมือเล่นเพลง", "ย้อน/ข้าม 15 วิ · ตั้งเวลาปิด", true) { page = "tools" }
+                        item(Icons.Rounded.MoreHoriz, "อื่น ๆ", "มิเตอร์ VU · LUFS · Sound Lab · ธีม", true) { page = "other" }
+                    }
+                    "cover" -> {
+                        back("ปก")
+                        Text("สไตล์ปก (16 แบบ)", color = tokens.textSecondary, fontSize = 11.sp)
+                        CoverStyle.entries.chunked(4).forEach { rowStyles ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                rowStyles.forEach { st ->
+                                    val sel = look.coverStyle == st.id
+                                    Column(
+                                        Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                                            .background(if (sel) tokens.accent.copy(alpha = 0.18f) else tokens.surface)
+                                            .border(1.dp, if (sel) tokens.accent else tokens.strong, RoundedCornerShape(12.dp))
+                                            .bounceClick { look.coverStyle = st.id; look.save(ctx) }.padding(vertical = 9.dp, horizontal = 2.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(st.icon, null, tint = if (sel) tokens.accent else tokens.textSecondary, modifier = Modifier.size(20.dp))
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(st.label, color = if (sel) tokens.textPrimary else tokens.textMuted, fontSize = 8.sp, maxLines = 2, textAlign = TextAlign.Center, lineHeight = 10.sp)
+                                    }
+                                }
+                            }
+                        }
+                        toggle("เคลื่อนไหว (หมุน / เอียง / แสงฟอยล์ตามจังหวะ)", look.coverMotion) { look.coverMotion = it }
+                        Text("พื้นหลังหลังปก", color = tokens.textSecondary, fontSize = 11.sp)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            chip("ไม่มี", look.stageBg == 0) { look.stageBg = 0; look.save(ctx) }
+                            chip("ตามปก", look.stageBg == 1) { look.stageBg = 1; look.save(ctx) }
+                            STAGE_BGS.forEachIndexed { i, c ->
+                                val sel = look.stageBg == i + 2
+                                Box(
+                                    Modifier.size(28.dp).clip(CircleShape).background(c)
+                                        .border(if (sel) 2.dp else 1.dp, if (sel) tokens.accent else tokens.strong, CircleShape)
+                                        .bounceClick { look.stageBg = i + 2; look.save(ctx) }
+                                )
+                            }
+                        }
+                        item(Icons.Rounded.Image, "เปลี่ยนรูปปก", "เลือกรูปจากเครื่อง") { closeMenu(); coverPicker.launch(arrayOf("image/*")) }
+                    }
+                    "songs" -> {
+                        back("เพลง")
+                        item(Icons.Rounded.LibraryAdd, "เพิ่มเพลง", "เลือกไฟล์เสียงจากเครื่อง") { closeMenu(); onAddSongs() }
+                        item(Icons.Rounded.FolderOpen, "สแกนโฟลเดอร์", "เพิ่มทั้งโฟลเดอร์ในครั้งเดียว") { closeMenu(); onScanFolder() }
+                    }
+                    "lyrics" -> {
+                        back("เนื้อเพลง")
+                        toggle("แสดงเนื้อเพลง", look.lyricsOn) { look.lyricsOn = it }
+                        item(Icons.Rounded.Description, "เลือกไฟล์ .lrc / .txt", "เนื้อเพลงซิงก์เวลา") { closeMenu(); lrcPicker.launch(arrayOf("*/*")) }
+                        item(Icons.Rounded.Search, "ค้นหาเนื้อเพลงออนไลน์", "LRCLIB · ต้องใช้อินเทอร์เน็ต") {
+                            closeMenu()
+                            if (track == null) status = "ค้นหาออนไลน์ใช้กับเพลงในคลังเท่านั้น"
+                            else {
+                                status = "กำลังค้นหา…"
+                                scope.launch {
+                                    val r = OnlineLyrics.fetch(ctx, key, track.title, track.artist)
+                                    status = if (r == null) "ไม่พบเนื้อเพลงออนไลน์ (หรือไม่มีอินเทอร์เน็ต)" else ""
+                                }
+                            }
                         }
                     }
+                    "transp" -> {
+                        back("ความโปร่งใส")
+                        Text("กล่องเนื้อเพลง", color = tokens.textSecondary, fontSize = 11.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            chip("ใสมาก 8%", look.lyricsGlass == 8) { look.lyricsGlass = 8; look.save(ctx) }
+                            chip("ใส 22%", look.lyricsGlass == 22) { look.lyricsGlass = 22; look.save(ctx) }
+                            chip("ฝ้า 46%", look.lyricsGlass == 46) { look.lyricsGlass = 46; look.save(ctx) }
+                        }
+                        slide("ปรับละเอียด", look.lyricsGlass, 6, 70, "%") { look.lyricsGlass = it }
+                        // live preview of the glass card
+                        Box(
+                            Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(14.dp))
+                                .background(Brush.horizontalGradient(listOf(tokens.accent.copy(0.55f), Color(0xFF7C3AED).copy(0.45f))))
+                        ) {
+                            Box(
+                                Modifier.fillMaxSize().padding(6.dp).clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = look.lyricsGlass / 100f * 0.5f))
+                                    .background(tokens.surface.copy(alpha = look.lyricsGlass / 100f))
+                                    .border(1.dp, tokens.hairline, RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center
+                            ) { Text("ตัวอย่างเนื้อเพลง", color = tokens.textPrimary, fontSize = 12.sp) }
+                        }
+                        slide("พื้นหลังหน้านี้", look.npOpacity, 30, 100, "%") { look.npOpacity = it }
+                        toggle("ซ่อนหน้าแอปด้านหลัง (เห็นแต่แสงไฟ)", look.clearBehind) { look.clearBehind = it }
+                        toggle("แสงเบลอจากปก", look.ambientOn) { look.ambientOn = it }
+                        if (look.ambientOn) slide("ความแรงแสง", look.ambient, 0, 80, "%") { look.ambient = it }
+                        toggle("ใช้ปกเป็นพื้นหลัง", look.coverBg) { look.coverBg = it }
+                        if (look.coverBg) {
+                            slide("ความเข้มปก", look.coverInt, 20, 100, "%") { look.coverInt = it }
+                            slide("เบลอ", look.coverBlur, 0, 50, "px") { look.coverBlur = it }
+                        }
+                        item(Icons.Rounded.RestartAlt, "รีเซ็ตค่าหน้าเพลง", "ความโปร่งใส · สไตล์ปก · มิเตอร์") { look.reset(ctx) }
+                    }
+                    "tools" -> {
+                        back("เครื่องมือเล่นเพลง")
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(tokens.surface).border(1.dp, tokens.strong, RoundedCornerShape(14.dp))
+                                    .bounceClick(enabled = !isRadio && durationMs > 0) { onSeek((pos - 15000L).coerceAtLeast(0L)) }.padding(vertical = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) { Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Rounded.Replay10, null, tint = tokens.accent); Spacer(Modifier.width(6.dp)); Text("ย้อน 15 วิ", color = tokens.textPrimary, fontSize = 12.sp) } }
+                            Box(
+                                Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(tokens.surface).border(1.dp, tokens.strong, RoundedCornerShape(14.dp))
+                                    .bounceClick(enabled = !isRadio && durationMs > 0) { onSeek((pos + 15000L).coerceAtMost(durationMs)) }.padding(vertical = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) { Row(verticalAlignment = Alignment.CenterVertically) { Text("ข้าม 15 วิ", color = tokens.textPrimary, fontSize = 12.sp); Spacer(Modifier.width(6.dp)); Icon(Icons.Rounded.Forward10, null, tint = tokens.accent) } }
+                        }
+                        item(Icons.Rounded.Bedtime, "ตั้งเวลาปิด", if (sleepMin == 0) "ปิดอยู่ · แตะเพื่อสลับ OFF / 15 / 30 / 60" else "ปิดเพลงใน $sleepMin นาที · แตะเพื่อสลับ") { onSleep() }
+                        item(Icons.Rounded.Tune, "เปิด Sound Lab", "ปรับเสียงทั้งหมด") { closeMenu(); onOpenLab() }
+                    }
+                    else -> {
+                        back("อื่น ๆ")
+                        toggle("มิเตอร์ VU ซ้าย/ขวา", look.vuOn) { look.vuOn = it }
+                        toggle("ค่า LUFS / True Peak ด้านบน", look.lufsOn) { look.lufsOn = it }
+                        item(Icons.Rounded.Palette, "ตั้งค่าธีมและการแสดงผล", "ธีม สี แสงพื้นหลัง สกิน ปุ่มหมุน") { closeMenu(); onOpenVisuals() }
+                    }
                 }
-
-                head("ปก")
-                item(Icons.Rounded.Image, "เปลี่ยนรูปปก") { menu = false; coverPicker.launch(arrayOf("image/*")) }
-
-                head("ความโปร่งใส")
-                slide("กล่องเนื้อเพลง", look.lyricsGlass, 6, 70, "%") { look.lyricsGlass = it }
-                slide("พื้นหลังหน้านี้", look.npOpacity, 30, 100, "%") { look.npOpacity = it }
-                toggle("ซ่อนหน้าแอปด้านหลัง (เห็นแต่แสงไฟ)", look.clearBehind) { look.clearBehind = it }
-                toggle("แสงเบลอจากปก", look.ambientOn) { look.ambientOn = it }
-                if (look.ambientOn) slide("ความแรงแสง", look.ambient, 0, 80, "%") { look.ambient = it }
-                toggle("ใช้ปกเป็นพื้นหลัง", look.coverBg) { look.coverBg = it }
-                if (look.coverBg) {
-                    slide("ความเข้มปก", look.coverInt, 20, 100, "%") { look.coverInt = it }
-                    slide("เบลอ", look.coverBlur, 0, 50, "px") { look.coverBlur = it }
-                }
-                item(Icons.Rounded.RestartAlt, "รีเซ็ตค่าความโปร่งใส") { look.reset(ctx) }
-
-                head("หน้าจอแสดงผล")
-                toggle("มิเตอร์ VU ซ้าย/ขวา", look.vuOn) { look.vuOn = it }
-                toggle("ค่า LUFS / True Peak ด้านบน", look.lufsOn) { look.lufsOn = it }
-
-                head("อื่น ๆ")
-                item(Icons.Rounded.Bedtime, "ตั้งเวลาปิด: ${if (sleepMin == 0) "OFF" else "$sleepMin นาที"}") { onSleep() }
-                item(Icons.Rounded.Tune, "เปิด Sound Lab") { menu = false; onOpenLab() }
-                item(Icons.Rounded.Palette, "ตั้งค่าการแสดงผลทั้งหมด") { menu = false; onOpenVisuals() }
             }
         }
     }
