@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,6 +28,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -51,7 +54,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-val STAGE_BGS = listOf(Color(0xFF1B1D24), Color(0xFF2A1B3D), Color(0xFF14323A), Color(0xFF3B2416), Color(0xFFEDE6D6))
+val STAGE_BGS = listOf(
+    Color(0xFFF2EEE3), Color(0xFFD9C4A0), Color(0xFFE8CFCF), Color(0xFFC9D5EA),   // light
+    Color(0xFF1B1D24), Color(0xFF0F1A33), Color(0xFF0E2A1E), Color(0xFF2A1018)    // dark
+)
 
 /** Now-Playing "transparency / background" settings (same names, ranges and defaults as the web drawer). */
 object NowPlayingLook {
@@ -86,7 +92,7 @@ object NowPlayingLook {
         lufsOn = p.getBoolean("lu2", false)
         coverStyle = p.getString("cs", "picdisc") ?: "picdisc"
         coverMotion = p.getBoolean("cm", true)
-        stageBg = p.getInt("sb", 0).coerceIn(0, STAGE_BGS.size + 1)
+        stageBg = p.getInt("sb", 0).coerceIn(0, STAGE_BGS.size + 2)
     }
 
     fun save(ctx: Context) {
@@ -138,6 +144,7 @@ private fun fmtTime(ms: Long): String {
     return "%d:%02d".format(s / 60, s % 60)
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun NowPlayingScreen(
     title: String,
@@ -166,7 +173,8 @@ fun NowPlayingScreen(
     onScanFolder: () -> Unit,
     onLyricsFile: (Uri) -> Unit,
     onCover: (Uri) -> Unit,
-    onAbHoldChange: (Boolean) -> Unit
+    onAbHoldChange: (Boolean) -> Unit,
+    route: com.hanacx.aura.audio.AudioRouteSnapshot? = null
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -178,6 +186,7 @@ fun NowPlayingScreen(
     // ---- art ----
     val artUri = TrackArt.current
     LaunchedEffect(artUri) { if (artUri != null) TrackArt.ensure(ctx, artUri) }
+    LaunchedEffect(track?.uri) { if (track != null) TrackMetaStore.ensure(ctx, track.uri, track.format) }
     val radioLogo = rememberRadioLogo(if (isRadio) radioIcon else null)
     val art = if (isRadio) null else (TrackArt.get(artUri) ?: AuraImages.get(AuraImageKind.COVER))
 
@@ -258,7 +267,12 @@ fun NowPlayingScreen(
                 Spacer(Modifier.height(6.dp))
                 // cover stage (16 designs)
                 val pal = rememberCoverPalette(art, tokens.accent)
-                val stagePanel = when (look.stageBg) { 0 -> null; 1 -> pal[0].copy(alpha = 0.28f); else -> STAGE_BGS[(look.stageBg - 2).coerceIn(0, STAGE_BGS.size - 1)] }
+                val stagePanel = when (look.stageBg) {
+                    0 -> null
+                    1 -> pal[0].copy(alpha = 0.28f)
+                    2 -> STAGE_BGS[(title.hashCode() and 0x7fffffff) % STAGE_BGS.size]          // a different colour for every song
+                    else -> STAGE_BGS[(look.stageBg - 3).coerceIn(0, STAGE_BGS.size - 1)]
+                }
                 CoverStage(
                     CoverStyle.of(look.coverStyle), art, radioLogo, isPlaying, bass * (if (AuraLook.reactive) AuraLook.pulse / 60f else 0f), look.coverMotion, pal, stagePanel, tokens,
                     Modifier.fillMaxWidth(0.78f)
@@ -270,6 +284,18 @@ fun NowPlayingScreen(
                     listOfNotNull(track?.artist?.takeIf { it.isNotBlank() }, subtitle).joinToString(" • "),
                     color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
+
+                val meta = TrackMetaStore.meta(track?.uri)
+                if (meta != null && !isRadio) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(meta.line(), color = tokens.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                        if (meta.hiRes) Text(
+                            "HR", color = Color(0xFFF2A81D), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.border(1.dp, Color(0xFFF2A81D), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                }
 
                 // lyrics glass card
                 if (look.lyricsOn && !isRadio) {
@@ -311,12 +337,9 @@ fun NowPlayingScreen(
                     Spacer(Modifier.height(8.dp))
                     var drag by remember { mutableStateOf<Float?>(null) }
                     val dur = durationMs.coerceAtLeast(1L)
-                    Slider(
-                        value = drag ?: (pos.toFloat() / dur).coerceIn(0f, 1f),
-                        onValueChange = { drag = it },
-                        onValueChangeFinished = { drag?.let { onSeek((it * dur).toLong()) }; drag = null },
-                        enabled = durationMs > 0,
-                        colors = SliderDefaults.colors(thumbColor = tokens.accent, activeTrackColor = tokens.accent, inactiveTrackColor = tokens.strong)
+                    WaveSeekBar(
+                        TrackMetaStore.wave(track?.uri), title.hashCode(), drag ?: (pos.toFloat() / dur).coerceIn(0f, 1f), durationMs > 0, tokens,
+                        onDrag = { drag = it }, onDone = { drag?.let { f -> onSeek((f * dur).toLong()) }; drag = null }
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(fmtTime(drag?.let { (it * dur).toLong() } ?: pos), color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
@@ -437,18 +460,51 @@ fun NowPlayingScreen(
 
                 when (page) {
                     "root" -> {
-                        Text("เมนูหน้าเพลง", color = tokens.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                        item(Icons.Rounded.Album, "ปก", "${CoverStyle.of(look.coverStyle).label} · ${if (look.coverMotion) "เคลื่อนไหว" else "นิ่ง"}", true) { page = "cover" }
-                        item(Icons.Rounded.LibraryMusic, "เพลง", "เพิ่มเพลง · สแกนโฟลเดอร์", true) { page = "songs" }
-                        item(Icons.Rounded.Lyrics, "เนื้อเพลง", if (look.lyricsOn) "เปิดอยู่ · ไฟล์ .lrc / ออนไลน์" else "ปิดอยู่", true) { page = "lyrics" }
-                        item(Icons.Rounded.Opacity, "ความโปร่งใส", "กล่องเนื้อเพลง ${look.lyricsGlass}% · พื้นหลัง ${look.npOpacity}%", true) { page = "transp" }
-                        item(Icons.Rounded.PlayCircle, "เครื่องมือเล่นเพลง", "ย้อน/ข้าม 15 วิ · ตั้งเวลาปิด", true) { page = "tools" }
-                        item(Icons.Rounded.MoreHoriz, "อื่น ๆ", "มิเตอร์ VU · LUFS · Sound Lab · ธีม", true) { page = "other" }
+                        item(Icons.Rounded.Album, "Album cover", "${CoverStyle.of(look.coverStyle).label} · 16 แบบและพื้นหลัง", true) { page = "cover" }
+                        item(Icons.Rounded.PlayCircle, "Playback", "ย้อน/ข้าม 15 วิ · ตั้งเวลาปิด", true) { page = "tools" }
+                        item(Icons.Rounded.Headphones, "Audio output (DAC)", route?.routeName ?: "ชื่ออุปกรณ์เสียง", true) { page = "dac" }
+                        item(Icons.Rounded.LibraryMusic, "Songs", "เพิ่มเพลง · สแกนโฟลเดอร์", true) { page = "songs" }
+                        item(Icons.Rounded.Lyrics, "Lyrics", if (look.lyricsOn) "เปิดอยู่ · ไฟล์ .lrc / ออนไลน์" else "ปิดอยู่", true) { page = "lyrics" }
+                        item(Icons.Rounded.Opacity, "Transparency", "กล่องเนื้อเพลง ${look.lyricsGlass}% · พื้นหลัง ${look.npOpacity}%", true) { page = "transp" }
+                        item(Icons.Rounded.MoreHoriz, "Other", "มิเตอร์ VU · LUFS · Sound Lab · ธีม", true) { page = "other" }
+                    }
+                    "dac" -> {
+                        back("Audio output (DAC)")
+                        if (route == null) Text("ไม่มีข้อมูลเส้นทางเสียง", color = tokens.textMuted, fontSize = 12.sp)
+                        else {
+                            listOf(
+                                "อุปกรณ์" to route.routeName,
+                                "ชนิด" to route.routeKind,
+                                "Sample rate ขาออก" to "${route.sampleRateHz} Hz",
+                                "Sample rate ต้นทาง" to if (route.sourceRateHz > 0) "${route.sourceRateHz} Hz" + (if (route.sourceRateHz != route.sampleRateHz) " → resample" else " (ตรงกัน)") else "—",
+                                "API / โหมด" to "${if (route.aaudio) "AAudio" else "OpenSL"} · ${if (route.exclusive) "Exclusive" else "Shared"}",
+                                "ความหน่วง" to "${"%.1f".format(route.latencyMs)} ms",
+                                "Burst / Buffer" to "${route.burstFrames} / ${route.bufferFrames} เฟรม",
+                                "XRun" to "${route.xRuns}"
+                            ).forEach { (k, v) ->
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(tokens.surface.copy(alpha = 0.5f)).padding(horizontal = 12.dp, vertical = 9.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(k, color = tokens.textSecondary, fontSize = 11.sp)
+                                    Text(v, color = tokens.textPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp))
+                                }
+                            }
+                            Text("ถ้าเป็น USB DAC ให้ดู Sample rate ขาออก ว่าตรงกับที่ DAC รองรับ", color = tokens.textMuted, fontSize = 10.sp)
+                        }
                     }
                     "cover" -> {
-                        back("ปก")
-                        Text("สไตล์ปก (16 แบบ)", color = tokens.textSecondary, fontSize = 11.sp)
-                        CoverStyle.entries.chunked(4).forEach { rowStyles ->
+                        back("Album cover")
+                        val groups = listOf(
+                            "Records" to listOf(CoverStyle.PICDISC, CoverStyle.VINYL, CoverStyle.CD, CoverStyle.SLEEVE),
+                            "Minimal" to listOf(CoverStyle.CARD, CoverStyle.CLEAN, CoverStyle.POSTER, CoverStyle.ARCH, CoverStyle.STACK),
+                            "Premium" to listOf(CoverStyle.POLAROID, CoverStyle.GALLERY, CoverStyle.CRYSTAL, CoverStyle.HOLO, CoverStyle.FLOAT3D, CoverStyle.NEON, CoverStyle.JEWEL)
+                        )
+                        var tab by remember { mutableIntStateOf(groups.indexOfFirst { g -> g.second.any { it.id == look.coverStyle } }.coerceAtLeast(0)) }
+                        Text("Cover style", color = tokens.textSecondary, fontSize = 11.sp)
+                        SlidingPillRow(groups.size, tab, tokens, Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(tokens.surface).padding(3.dp), 3.dp, 11.dp) { i, sel ->
+                            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).bounceClick { tab = i }.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
+                                Text(groups[i].first, color = if (sel) tokens.accentFg else tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        groups[tab].second.chunked(3).forEach { rowStyles ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 rowStyles.forEach { st ->
                                     val sel = look.coverStyle == st.id
@@ -456,31 +512,47 @@ fun NowPlayingScreen(
                                         Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
                                             .background(if (sel) tokens.accent.copy(alpha = 0.18f) else tokens.surface)
                                             .border(1.dp, if (sel) tokens.accent else tokens.strong, RoundedCornerShape(12.dp))
-                                            .bounceClick { look.coverStyle = st.id; look.save(ctx) }.padding(vertical = 9.dp, horizontal = 2.dp),
+                                            .bounceClick { look.coverStyle = st.id; look.save(ctx) }.padding(vertical = 11.dp, horizontal = 4.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        Icon(st.icon, null, tint = if (sel) tokens.accent else tokens.textSecondary, modifier = Modifier.size(20.dp))
-                                        Spacer(Modifier.height(3.dp))
-                                        Text(st.label, color = if (sel) tokens.textPrimary else tokens.textMuted, fontSize = 8.sp, maxLines = 2, textAlign = TextAlign.Center, lineHeight = 10.sp)
+                                        Icon(st.icon, null, tint = if (sel) tokens.accent else tokens.textSecondary, modifier = Modifier.size(22.dp))
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(st.label, color = if (sel) tokens.textPrimary else tokens.textMuted, fontSize = 10.sp, maxLines = 2, textAlign = TextAlign.Center, lineHeight = 12.sp)
                                     }
                                 }
+                                repeat(3 - rowStyles.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
-                        toggle("เคลื่อนไหว (หมุน / เอียง / แสงฟอยล์ตามจังหวะ)", look.coverMotion) { look.coverMotion = it }
-                        Text("พื้นหลังหลังปก", color = tokens.textSecondary, fontSize = 11.sp)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            chip("ไม่มี", look.stageBg == 0) { look.stageBg = 0; look.save(ctx) }
-                            chip("ตามปก", look.stageBg == 1) { look.stageBg = 1; look.save(ctx) }
-                            STAGE_BGS.forEachIndexed { i, c ->
-                                val sel = look.stageBg == i + 2
-                                Box(
-                                    Modifier.size(28.dp).clip(CircleShape).background(c)
-                                        .border(if (sel) 2.dp else 1.dp, if (sel) tokens.accent else tokens.strong, CircleShape)
-                                        .bounceClick { look.stageBg = i + 2; look.save(ctx) }
-                                )
-                            }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Background", color = tokens.textSecondary, fontSize = 11.sp)
+                            Text(when (look.stageBg) { 0 -> "None"; 1 -> "Auto (ตามปก)"; 2 -> "สุ่มทุกเพลง"; else -> "Colour" }, color = tokens.textMuted, fontSize = 11.sp)
                         }
-                        item(Icons.Rounded.Image, "เปลี่ยนรูปปก", "เลือกรูปจากเครื่อง") { closeMenu(); coverPicker.launch(arrayOf("image/*")) }
+                        @Composable fun swatch(sel: Boolean, onClick: () -> Unit, fill: @Composable BoxScope.() -> Unit) {
+                            Box(
+                                Modifier.size(36.dp).clip(CircleShape).border(if (sel) 2.5.dp else 1.dp, if (sel) tokens.accent else tokens.strong, CircleShape).bounceClick(onClick = onClick),
+                                contentAlignment = Alignment.Center, content = fill
+                            )
+                        }
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            swatch(look.stageBg == 0, { look.stageBg = 0; look.save(ctx) }) {
+                                Canvas(Modifier.fillMaxSize()) { for (i in -2..6) drawLine(Color.Gray.copy(alpha = 0.6f), Offset(i * 8f, size.height), Offset(i * 8f + size.height, 0f), 2f) }
+                            }
+                            swatch(look.stageBg == 1, { look.stageBg = 1; look.save(ctx) }) {
+                                Box(Modifier.fillMaxSize().background(Brush.sweepGradient(listOf(Color(0xFFFF5A5A), Color(0xFFFFE066), Color(0xFF66FFA8), Color(0xFF58C8FF), Color(0xFFB070FF), Color(0xFFFF5A5A)))))
+                            }
+                            swatch(look.stageBg == 2, { look.stageBg = 2; look.save(ctx) }) {
+                                Icon(Icons.Rounded.Shuffle, null, tint = tokens.textPrimary, modifier = Modifier.size(18.dp))
+                            }
+                            STAGE_BGS.forEachIndexed { i, c -> swatch(look.stageBg == i + 3, { look.stageBg = i + 3; look.save(ctx) }) { Box(Modifier.fillMaxSize().background(c)) } }
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Motion", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text("หมุน เอียง พัลส์ตามเบส", color = tokens.textMuted, fontSize = 10.sp)
+                            }
+                            Switch(look.coverMotion, { look.coverMotion = it; look.save(ctx) })
+                        }
+                        item(Icons.Rounded.Image, "Change this song's cover", "เลือกรูปจากเครื่อง") { closeMenu(); coverPicker.launch(arrayOf("image/*")) }
                     }
                     "songs" -> {
                         back("เพลง")
@@ -562,5 +634,51 @@ fun NowPlayingScreen(
                 }
             }
         }
+    }
+}
+
+
+/** Bar-style seek: real peaks of the file when decoded (otherwise a soft placeholder), played part in accent, tap or drag to seek. */
+@Composable
+fun WaveSeekBar(
+    wave: FloatArray?, seed: Int, progress: Float, enabled: Boolean, tokens: AuraThemeTokens,
+    onDrag: (Float) -> Unit, onDone: () -> Unit
+) {
+    val bars = TrackMetaStore.WAVE_BINS
+    val data = remember(wave, seed) {
+        wave ?: run { val r = java.util.Random(seed.toLong()); FloatArray(bars) { 0.25f + 0.35f * r.nextFloat() } }
+    }
+    val real = wave != null
+    val ready by animateFloatAsState(if (real) 1f else 0.55f, tween(500), label = "waveReady")
+    val onDragNow by rememberUpdatedState(onDrag)
+    val onDoneNow by rememberUpdatedState(onDone)
+    Canvas(
+        Modifier.fillMaxWidth().height(54.dp)
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectTapGestures { o -> onDragNow((o.x / size.width).coerceIn(0f, 1f)); onDoneNow() }
+            }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectDragGestures(
+                    onDragStart = { o -> onDragNow((o.x / size.width).coerceIn(0f, 1f)) },
+                    onDragEnd = { onDoneNow() }, onDragCancel = { onDoneNow() }
+                ) { change, _ -> change.consume(); onDragNow((change.position.x / size.width).coerceIn(0f, 1f)) }
+            }
+    ) {
+        val gap = 1.6.dp.toPx(); val bw = (size.width - gap * (bars - 1)) / bars
+        val mid = size.height / 2f
+        for (i in 0 until bars) {
+            val x = i * (bw + gap)
+            val played = (i + 0.5f) / bars <= progress
+            val h = (data[i] * size.height * 0.92f).coerceAtLeast(3.dp.toPx())
+            drawRoundRect(
+                if (played) tokens.accent.copy(alpha = 0.95f * ready.coerceAtLeast(0.7f)) else tokens.textMuted.copy(alpha = 0.38f * ready.coerceAtLeast(0.7f)),
+                Offset(x, mid - h / 2f), Size(bw, h), androidx.compose.ui.geometry.CornerRadius(bw / 2f)
+            )
+        }
+        val px = (progress * size.width).coerceIn(0f, size.width)
+        drawRoundRect(Color.White, Offset(px - 2.5.dp.toPx(), mid - size.height * 0.46f), Size(5.dp.toPx(), size.height * 0.92f), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))
+        drawRoundRect(tokens.accent.copy(alpha = 0.5f), Offset(px - 2.5.dp.toPx(), mid - size.height * 0.46f), Size(5.dp.toPx(), size.height * 0.92f), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
     }
 }

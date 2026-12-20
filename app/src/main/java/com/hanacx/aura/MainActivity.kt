@@ -729,6 +729,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                             if (cur != null) tracks = tracks.map { if (it.uri == cur.uri) it.copy(lrc = u) else it }
                         },
                         onCover = { u -> AuraImages.set(ctx, AuraImageKind.COVER, u) },
+                        route = routeInfo,
                         onAbHoldChange = { holding ->
                             if (holding) abLockedDeltaDb = telemetry.abLoudnessDeltaDb
                             abHolding = holding
