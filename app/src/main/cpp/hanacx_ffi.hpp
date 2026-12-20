@@ -63,4 +63,4 @@ extern "C" {
 static_assert(sizeof(PeqBandCfg) == 20, "PeqBandCfg layout mismatch with Rust");
 static_assert(sizeof(DynEqBandCfg) == 32, "DynEqBandCfg layout mismatch with Rust");
 static_assert(sizeof(StemCfg) == 12, "StemCfg layout mismatch with Rust");
-static_assert(sizeof(HanacxDspParams) == 1064, "HanacxDspParams layout mismatch with Rust/Kotlin");
+static_assert(sizeof(HanacxDspParams) == 1072, "HanacxDspParams layout mismatch with Rust/Kotlin");

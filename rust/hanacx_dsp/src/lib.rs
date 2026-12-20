@@ -1376,4 +1376,9 @@ mod tests {
         let tail: f32 = buf2[2 * 4000..2 * 4800].iter().map(|x| x.abs()).fold(0.0, f32::max);
         assert!(tail < 0.02, "mute did not reach silence: {}", tail);
     }
+
+    #[test]
+    fn params_layout_matches_cpp_header() {
+        assert_eq!(std::mem::size_of::<HanacxDspParams>(), 1072);
+    }
 }
