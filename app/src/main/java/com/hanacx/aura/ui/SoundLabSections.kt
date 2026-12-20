@@ -1196,7 +1196,7 @@ fun ProCard(
     val first = remember { CardSeen.seen.add(title) }
     val enter = remember { androidx.compose.animation.core.Animatable(if (first) 0f else 1f) }
     LaunchedEffect(Unit) { if (first) enter.animateTo(1f, androidx.compose.animation.core.spring(0.86f, 240f)) }
-    Box(Modifier.graphicsLayer { alpha = enter.value; translationY = (1f - enter.value) * 14.dp.toPx() }) {
+    Box(Modifier.graphicsLayer { this.alpha = enter.value; translationY = (1f - enter.value) * 14.dp.toPx() }) {
         AuraGlassCard(tokens = tokens, alpha = alpha, paddingValues = PaddingValues(15.dp)) {
             Box(Modifier.fillMaxWidth()) {
                 Box(Modifier.padding(end = if (action != null) 92.dp else 0.dp)) { AuraSectionTitle(title, subtitle, tokens) }
