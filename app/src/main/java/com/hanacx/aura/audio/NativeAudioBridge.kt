@@ -622,6 +622,7 @@ class AuraAppCaptureSession {
         running = true
         job = scope.launch {
           try {
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }   // keep the feeder ahead of the output callback
             val floatBuf = FloatArray(512)   // 256 stereo frames ≈ 5 ms: small reads keep capture latency low
             val shortBuf = ShortArray(512)
             while (isActive && running && rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {

@@ -104,6 +104,8 @@ class AuraNativeAudio final : public oboe::AudioStreamDataCallback, public oboe:
     std::atomic<uint32_t> dsp_cpu_us_{0};
     std::atomic<uint32_t> dsp_cpu_peak_us_{0};
     std::atomic<uint64_t> underrun_frames_{0};
+    uint64_t cap_calm_frames_ = 0;   // audio-thread only
+    bool cap_starving_ = false;      // audio-thread only
     std::atomic<int32_t> xruns_{0};
     uint32_t cb_count_{0};                        // audio thread only
     std::atomic<uint32_t> src_rate_{48000};
@@ -299,14 +301,28 @@ private:
             target = std::max<size_t>(static_cast<size_t>(src) * capture_target_ms_.load(std::memory_order_relaxed) / 1000, 768);
         }
         const size_t under = d.readResampled(dst, frames, hw, target);
-        if (adaptive && under > 0 && !paused_.load(std::memory_order_relaxed)) {
-            // Starved: grow the jitter buffer a little (24 -> 90 ms max) so the glitch does not repeat.
+        const bool running = !paused_.load(std::memory_order_relaxed);
+        if (adaptive && running) {
             const uint32_t cur = capture_target_ms_.load(std::memory_order_relaxed);
-            if (cur < 90) capture_target_ms_.store(cur + 6, std::memory_order_relaxed);
+            if (under > 0) {
+                // Starved: grow the jitter buffer a little (24 -> 90 ms max) so the glitch does not repeat.
+                cap_calm_frames_ = 0;
+                if (cur < 90) capture_target_ms_.store(cur + 6, std::memory_order_relaxed);
+            } else if (cur > 24) {
+                // Stable for ~2 s: give the latency back (3 ms per step) so the echo against the source app shrinks again.
+                cap_calm_frames_ += frames;
+                if (cap_calm_frames_ >= static_cast<uint64_t>(hw) * 2) {
+                    cap_calm_frames_ = 0;
+                    capture_target_ms_.store(cur > 27 ? cur - 3 : 24, std::memory_order_relaxed);
+                }
+            }
         }
-        if (under > 0 && !paused_.load(std::memory_order_relaxed)) {
-            underrun_frames_.fetch_add(under, std::memory_order_relaxed);
+        if (under > 0 && running) {
+            // Capture: count one starvation episode (not every silent frame while re-priming / source idle).
+            if (!adaptive) underrun_frames_.fetch_add(under, std::memory_order_relaxed);
+            else if (!cap_starving_) underrun_frames_.fetch_add(under, std::memory_order_relaxed);
         }
+        cap_starving_ = adaptive && under > 0;
         if (d.takeClearedFlag() && static_cast<uint32_t>(deck) == active_deck_.load(std::memory_order_relaxed)) {
             ramp_in_pos_ = 0;
             ramp_in_len_ = std::max<uint32_t>(32, hw / 125);   // ~8 ms
