@@ -740,15 +740,15 @@ fun AuraRotaryKnob(
             val a1 = start + norm * sweep
             val span = abs(a1 - a0)
             if (span > 0.6f) {
-                drawArc(tokens.accent.copy(alpha = 0.28f), min(a0, a1), span, false, tl, sz, style = Stroke(sw * 2.2f, cap = StrokeCap.Round))
+                drawArc(tokens.accent.copy(alpha = (0.28f * com.hanacx.aura.ui.AuraLook.knobGlow).coerceAtMost(0.7f)), min(a0, a1), span, false, tl, sz, style = Stroke(sw * 2.2f, cap = StrokeCap.Round))
                 drawArc(tokens.accent, min(a0, a1), span, false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round))
             }
             // machined cap: dark dome, concentric grooves, bright rim
             val r = size.minDimension * 0.31f
             drawCircle(Color.Black.copy(alpha = 0.30f), r + 3.dp.toPx(), c + Offset(0f, 3.dp.toPx()))
-            drawCircle(Brush.radialGradient(listOf(Color(0xFF3A3A40), Color(0xFF101014)), c - Offset(r * 0.3f, r * 0.4f), r * 1.7f), r, c)
+            drawCircle(Brush.radialGradient(listOf(com.hanacx.aura.ui.AuraLook.knobStyle.light, com.hanacx.aura.ui.AuraLook.knobStyle.dark), c - Offset(r * 0.3f, r * 0.4f), r * 1.7f), r, c)
             for (g in 1..6) drawCircle(Color.White.copy(alpha = if (g % 2 == 0) 0.05f else 0.025f), r * g / 6.5f, c, style = Stroke(0.8.dp.toPx()))
-            drawCircle(if (active) tokens.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.16f), r, c, style = Stroke(1.2.dp.toPx()))
+            drawCircle(if (active) tokens.accent.copy(alpha = 0.55f) else (com.hanacx.aura.ui.AuraLook.knobStyle.rim?.copy(alpha = 0.7f) ?: Color.White.copy(alpha = 0.16f)), r, c, style = Stroke(1.2.dp.toPx()))
             val rad = Math.toRadians(a1.toDouble())
             val dir = Offset(cos(rad).toFloat(), sin(rad).toFloat())
             drawLine(tokens.accent, c + dir * (r * 0.50f), c + dir * (r * 0.88f), 3.6.dp.toPx(), StrokeCap.Round)

@@ -195,7 +195,8 @@ fun ThemeSettings(
     onTheme: (AuraThemeId) -> Unit, onAccent: (Color?) -> Unit, onPalette: (AuroraPalette) -> Unit, onBright: (Float) -> Unit,
     onDotGrid: (Boolean) -> Unit, onAlpha: (Float) -> Unit, onFontScale: (UiFontScale) -> Unit
 ) {
-    val titles = listOf("ธีมและสี", "พื้นหลังและแสง", "ความโปร่งใสและสกิน", "ปุ่มและรูปปก")
+    val ctx = LocalContext.current
+    val titles = listOf("ธีมและสี", "ตอบสนองเพลง", "พื้นหลังและแสง", "ความโปร่งใสและสกิน", "ปุ่มและรูปปก")
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("${titles.size} หมวด", Modifier.weight(1f), color = tokens.textMuted, fontSize = 11.sp)
@@ -219,17 +220,50 @@ fun ThemeSettings(
                 Switch(checked = dotGridOn, onCheckedChange = onDotGrid)
             }
         }
-        Fold(titles[1], tokens, panelAlpha, false, "ออโรร่า วอลเปเปอร์", auroraPal.title, Icons.Rounded.Image) {
+        Fold(titles[1], tokens, panelAlpha, false, "สีตามปก แสงตามจังหวะ", if (AuraLook.reactive) "ตอบสนอง ${AuraLook.pulse}%" else "ปิด", Icons.Rounded.GraphicEq) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("ธีมสีตามปกเพลงที่กำลังเล่น", Modifier.weight(1f), color = tokens.textPrimary, fontSize = 12.sp)
+                Switch(checked = AuraLook.coverAccent, onCheckedChange = { AuraLook.coverAccent = it; AuraLook.save(ctx) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("แสงพื้นหลังตอบสนองเสียง (เบส/กลาง/แหลม)", Modifier.weight(1f), color = tokens.textPrimary, fontSize = 12.sp)
+                Switch(checked = AuraLook.reactive, onCheckedChange = { AuraLook.reactive = it; AuraLook.save(ctx) })
+            }
+            if (AuraLook.reactive) DspSliderRow("ความแรงการตอบสนอง", AuraLook.pulse.toFloat(), 0f, 100f, "%", tokens) { AuraLook.pulse = it.toInt(); AuraLook.save(ctx) }
+        }
+        Fold(titles[2], tokens, panelAlpha, false, "ออโรร่า วอลเปเปอร์", auroraPal.title, Icons.Rounded.Image) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 AuroraPalette.entries.forEach { Chip(it.title, it == auroraPal, tokens) { onPalette(it) } }
             }
             DspSliderRow("Aurora Brightness", auroraBright * 100f, 0f, 100f, "%", tokens) { onBright(it / 100f) }
             ImageSlot(AuraImageKind.BACKGROUND, tokens)
         }
-        Fold(titles[2], tokens, panelAlpha, false, "ความทึบของแผง", "ทึบ ${(panelAlpha * 100).toInt()}%", Icons.Rounded.Tune) {
+        Fold(titles[3], tokens, panelAlpha, false, "สกินแผง ความทึบ", "ทึบ ${(panelAlpha * 100).toInt()}%", Icons.Rounded.Tune) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("คริสตัล (ใส)" to 0.45f, "ซาติน" to 0.75f, "แมตต์ (ทึบ)" to 1f).forEach { (n, a) ->
+                    Chip(n, AuraLook.skin == n, tokens) { AuraLook.skin = n; AuraLook.save(ctx); onAlpha(a) }
+                }
+            }
             DspSliderRow("Panel Opacity", panelAlpha * 100f, 20f, 100f, "%", tokens) { onAlpha(it / 100f) }
         }
-        Fold(titles[3], tokens, panelAlpha, false, "รูปปกเพลง", "", Icons.Rounded.Album) { ImageSlot(AuraImageKind.COVER, tokens) }
+        Fold(titles[4], tokens, panelAlpha, false, "สไตล์ปุ่มหมุน รูปปก", AuraLook.knobStyle.label, Icons.Rounded.Album) {
+            Text("สไตล์ปุ่มหมุน", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                KnobStyle.entries.forEach { k ->
+                    val sel = AuraLook.knobStyle == k
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { AuraLook.knobStyle = k; AuraLook.save(ctx) }) {
+                        Box(
+                            Modifier.size(46.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(k.light, k.dark)))
+                                .border(if (sel) 2.dp else 1.dp, if (sel) tokens.accent else (k.rim ?: tokens.hairline), CircleShape)
+                        )
+                        Text(k.label, color = if (sel) tokens.accent else tokens.textMuted, fontSize = 10.sp)
+                    }
+                }
+            }
+            DspSliderRow("แสงเรืองของปุ่ม", AuraLook.knobGlow * 100f, 0f, 150f, "%", tokens) { AuraLook.knobGlow = it / 100f; AuraLook.save(ctx) }
+            ImageSlot(AuraImageKind.COVER, tokens)
+            OutlinedButton(onClick = { AuraLook.reset(ctx) }) { Text("รีเซ็ตค่าตอบสนอง/ปุ่ม", fontSize = 11.sp) }
+        }
     }
 }
 

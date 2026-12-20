@@ -112,7 +112,11 @@ fun AuraRootApp(hwSr: Int = 48000) {
     val appLanguage = I18n.lang
     val i18nCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
 
-    val tokens = rememberAnimatedThemeTokens(themeId, customAccent)
+    LaunchedEffect(Unit) { AuraLook.load(i18nCtx) }
+    val coverArt = TrackArt.get(TrackArt.current)
+    val coverPal = rememberCoverPalette(coverArt, Color.Unspecified)
+    val effAccent = if (AuraLook.coverAccent && coverArt != null && coverPal[0] != Color.Unspecified) coverPal[0] else customAccent
+    val tokens = rememberAnimatedThemeTokens(themeId, effAccent)
 
     val baseDensity = LocalDensity.current
     val scaledDensity = remember(baseDensity, uiFontScale) {
@@ -373,7 +377,8 @@ fun AuraRootApp(hwSr: Int = 48000) {
 
             Box(Modifier.fillMaxSize().background(tokens.chassis)) {
                 AuraBackgroundImage(tokens)
-                AuroraGpuBackdrop(auroraPal, auroraBright, telemetry.bassE, telemetry.midE, telemetry.highE)
+                val reactK = if (AuraLook.reactive) AuraLook.pulse / 60f else 0f
+                AuroraGpuBackdrop(auroraPal, auroraBright, telemetry.bassE * reactK, telemetry.midE * reactK, telemetry.highE * reactK)
                 DotMatrixGridBackdrop(tokens, enabled = dotGridOn)
 
                 Scaffold(
