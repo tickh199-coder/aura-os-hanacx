@@ -215,7 +215,9 @@ fun InteractivePeqCanvas(
     resonances: List<Pair<Float, Float>> = emptyList(),   // (frequency Hz, prominence dB)
     distill: Boolean = false,       // spectrum is contained by the set curve; anything beyond it is drawn as red spikes
     showReal: Boolean = false,      // measured post-pre response vs the set curve
-    preAmpDb: Float = 0f
+    preAmpDb: Float = 0f,
+    distillTolDb: Float = 2f,
+    realSpeed: Float = 0.5f
 ) {
     val haptic = LocalHapticFeedback.current
     val logMin = ln(20f)
@@ -349,7 +351,7 @@ fun InteractivePeqCanvas(
                     val pf = ((i - 1) / 2f).coerceIn(0f, 31f); val p0 = pf.toInt(); val p1 = min(p0 + 1, 31)
                     val pre = preSp[p0] + (preSp[p1] - preSp[p0]) * (pf - p0)
                     if (pre > 0.03f) {
-                        val ceiling = (pre + (exp + 2f) / 78f).coerceIn(0f, 1f)
+                        val ceiling = (pre + (exp + distillTolDb) / 78f).coerceIn(0f, 1f)
                         if (mag > ceiling) { shown = ceiling; spikes[i] = true }
                     }
                 }
@@ -425,7 +427,7 @@ fun InteractivePeqCanvas(
                 val expected = curveDb32[c0] + (curveDb32[c1] - curveDb32[c0]) * (cx - c0)
                 val valid = preLive[k] > 0.03f && spectrum64[bi] > 0.03f
                 val target = if (valid) ((spectrum64[bi] - preLive[k]) * 78f - preAmpDb).coerceIn(-18f, 18f) else expected
-                realSm[k] += (target - realSm[k]) * (if (target > realSm[k]) 0.30f else 0.12f)
+                realSm[k] += (target - realSm[k]) * (if (target > realSm[k]) 0.10f + 0.40f * realSpeed else 0.04f + 0.16f * realSpeed)
                 val dev = realSm[k] - expected
                 devSm[k] += (dev - devSm[k]) * 0.25f
                 val x = xn * size.width

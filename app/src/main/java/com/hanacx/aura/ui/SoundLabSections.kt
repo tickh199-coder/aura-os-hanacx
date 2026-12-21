@@ -446,6 +446,8 @@ private fun AnalyzerContainerCard(
     var showRes by remember { mutableStateOf(true) }
     var distill by remember { mutableStateOf(true) }
     var showReal by remember { mutableStateOf(true) }
+    var distillTol by remember { mutableStateOf(2f) }
+    var realSpeed by remember { mutableStateOf(0.5f) }
     val phase = remember(dsp) { if (showPhase) PeqMath.phaseResponse(dsp) else null }
     val specNow by rememberUpdatedState(spectrum64)
     val res = remember { mutableStateListOf<Pair<Float, Float>>() }
@@ -540,6 +542,18 @@ private fun AnalyzerContainerCard(
                 }
                 Spacer(Modifier.weight(1f))
             }
+            if (distill || showReal) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (distill) {
+                        Text("เพดาน +${"%.1f".format(distillTol)} dB", color = Color(0xFF22D3EE), fontFamily = FontFamily.Monospace, fontSize = 9.sp)
+                        Slider(distillTol, { distillTol = it }, Modifier.weight(1f), valueRange = 0f..8f)
+                    }
+                    if (showReal) {
+                        Text("ไว ${(realSpeed * 100).toInt()}%", color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
+                        Slider(realSpeed, { realSpeed = it }, Modifier.weight(1f))
+                    }
+                }
+            }
             Spacer(Modifier.height(8.dp))
             InteractivePeqCanvas(
                 bands = dsp.peqBands,
@@ -554,7 +568,7 @@ private fun AnalyzerContainerCard(
                 dynGainsDb = floatArrayOf(telemetry.deqDg0, telemetry.deqDg1, telemetry.deqDg2, telemetry.deqDg3),
                 phaseDeg = phase,
                 resonances = if (showRes) res.toList() else emptyList(),
-                distill = distill, showReal = showReal, preAmpDb = telemetry.preAmpDb
+                distill = distill, showReal = showReal, preAmpDb = telemetry.preAmpDb, distillTolDb = distillTol, realSpeed = realSpeed
             )
             if (showRes && res.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
