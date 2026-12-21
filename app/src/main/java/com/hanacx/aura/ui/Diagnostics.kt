@@ -256,7 +256,8 @@ private fun runChecks(ctx: Context, d: DiagInput): List<DiagCheck> {
     }
     if (r.xRuns > 0) add(1, "XRun (บัฟเฟอร์ขาด)", "${r.xRuns} ครั้ง — เสียงอาจสะดุด/ซ่า ถ้าเพิ่มต่อเนื่องแปลว่า DSP หนักเกิน")
     else add(0, "XRun", "0")
-    if (r.underrunFrames > 0) add(1, "Underrun ฝั่งแหล่งเสียง", "${r.underrunFrames} เฟรม — ตัวถอดรหัส/เครือข่าย/การจับเสียงป้อนไม่ทัน")
+    if (r.underrunFrames > 0 && !d.isPlaying) add(0, "Underrun แหล่งเสียง", "${r.underrunFrames} เฟรม (ตัวนับสะสมตอนไม่มีแหล่งเสียง ไม่ใช่ปัญหา)")
+    else if (r.underrunFrames > 0) add(1, "Underrun ฝั่งแหล่งเสียง", "${r.underrunFrames} เฟรม — ตัวถอดรหัส/เครือข่าย/การจับเสียงป้อนไม่ทัน")
     else add(0, "Underrun แหล่งเสียง", "0")
     val budgetUs = if (r.sampleRateHz > 0) r.burstFrames * 1_000_000f / r.sampleRateHz else 0f
     if (budgetUs > 0f) {

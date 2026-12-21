@@ -169,6 +169,8 @@ fun AuraRootApp(hwSr: Int = 48000) {
             var isPlaying by remember { mutableStateOf(false) }
             var testSignal by remember { mutableStateOf(0) }
             var captureActive by remember { mutableStateOf(false) }
+            var captureT0 by remember { mutableLongStateOf(0L) }
+            var captureSilentWarned by remember { mutableStateOf(false) }
             var captureMode by remember { mutableStateOf(ExternalCaptureMode.APP_AUDIO) }
             var captureLevelDb by remember { mutableFloatStateOf(-60f) }
             var captureError by remember { mutableStateOf<String?>(null) }
@@ -182,7 +184,12 @@ fun AuraRootApp(hwSr: Int = 48000) {
                 }
             }
 
-            val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+            var pendingCaptureStart by remember { mutableStateOf(false) }
+            var captureStartTick by remember { mutableIntStateOf(0) }
+            val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+                DiagLog.log("CAPTURE", "permission result: ${granted.entries.joinToString { it.key.substringAfterLast('.') + "=" + it.value }}")
+                if (pendingCaptureStart && granted[Manifest.permission.RECORD_AUDIO] == true) { pendingCaptureStart = false; captureStartTick++ }
+            }
             LaunchedEffect(Unit) {
                 val perms = buildList {
                     add(Manifest.permission.RECORD_AUDIO)
@@ -250,6 +257,11 @@ fun AuraRootApp(hwSr: Int = 48000) {
                     }
                     frameTick++
                     captureLevelDb = if (captureActive) appCapture.inputLevelDb else -60f
+                    if (captureActive && captureMode == ExternalCaptureMode.APP_AUDIO && captureError == null && System.currentTimeMillis() - captureT0 > 6000 && captureLevelDb < -85f && !captureSilentWarned) {
+                        captureSilentWarned = true
+                        captureError = "จับเสียงอยู่แต่ไม่ได้ยินอะไรเลย 6 วินาที — เปิดเพลงในแอปต้นทางก่อน และบางแอป (เช่น Netflix, บางแอปสตรีมมิ่ง) ห้ามจับเสียงตามนโยบาย ลองกับเครื่องเล่น/เบราว์เซอร์/YouTube แทน"
+                        DiagLog.log("CAPTURE", "silent for 6s (level ${captureLevelDb} dB)")
+                    }
                     delay(16)
                 }
             }
@@ -333,6 +345,8 @@ fun AuraRootApp(hwSr: Int = 48000) {
             val projMgr = remember { ctx.getSystemService(MediaProjectionManager::class.java) }
             val captureLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
                 val data = res.data
+                DiagLog.log("CAPTURE", "screen-capture dialog result code=${res.resultCode} data=${data != null}")
+                if (res.resultCode != Activity.RESULT_OK || data == null) captureError = "ยกเลิกการอนุญาตจับเสียง — ในหน้าต่างระบบให้เลือก “แชร์ทั้งหน้าจอ / Entire screen” แล้วกดเริ่ม"
                 if (res.resultCode == Activity.RESULT_OK && data != null) {
                     captureError = null
                     streamer.stop()
@@ -366,6 +380,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                             )
                             captureActive = true
                             isPlaying = true
+                            captureT0 = System.currentTimeMillis()
                             DiagLog.log("CAPTURE", "app capture started @${hwSr}Hz")
                         }
                     }
@@ -384,6 +399,42 @@ fun AuraRootApp(hwSr: Int = 48000) {
                     }
                 }
             }
+
+            fun doStartCapture() {
+                captureError = null
+                captureSilentWarned = false
+                DiagLog.log("CAPTURE", "start pressed mode=${captureMode.name} micPerm=${hasRecordAudio()} sdk=${Build.VERSION.SDK_INT}")
+                if (!hasRecordAudio()) {
+                    pendingCaptureStart = true
+                    captureError = "ต้องอนุญาตสิทธิ์ไมโครโฟน (RECORD_AUDIO) ก่อน — Android ใช้สิทธิ์นี้กับการจับเสียงแอปอื่นด้วย กดอนุญาตแล้วระบบจะเริ่มให้เอง"
+                    permLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                } else if (captureMode == ExternalCaptureMode.APP_AUDIO) {
+                    val intent = try {
+                        if (Build.VERSION.SDK_INT >= 34) projMgr?.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay())
+                        else projMgr?.createScreenCaptureIntent()
+                    } catch (e: Exception) { DiagLog.log("CAPTURE", "intent error: ${e.message}"); projMgr?.createScreenCaptureIntent() }
+                    if (intent != null) {
+                        try { captureLauncher.launch(intent) } catch (e: Exception) {
+                            captureError = "เปิดหน้าต่างขออนุญาตจับเสียงไม่ได้: ${e.message}"
+                            DiagLog.log("CAPTURE", "launch failed: ${e.message}")
+                        }
+                    } else {
+                        captureError = "อุปกรณ์นี้ไม่รองรับการจับเสียงจากแอปอื่น"
+                    }
+                } else {
+                    streamer.stop()
+                    activeIdx = -1
+                    activeRadio = null
+                    startFgService("External Mic / Line-In", "HANAC-X Low-Latency DSP", withMic = true)
+                    appCapture.startMicOrLineCapture(hwSr) { msg ->
+                        captureError = msg
+                        captureActive = false
+                    }
+                    captureActive = true
+                    isPlaying = true
+                }
+            }
+            LaunchedEffect(captureStartTick) { if (captureStartTick > 0) doStartCapture() }
 
             LaunchedEffect(Unit) {
                 while (true) {
@@ -572,31 +623,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                                 alpha = panelAlpha,
                                                 onSelectMode = { captureMode = it },
                                                 onTrimChange = { dsp = dsp.copy(manualTrimDb = it) },
-                                                onStart = {
-                                                    captureError = null
-                                                    if (!hasRecordAudio()) {
-                                                        captureError = "ต้องอนุญาตสิทธิ์ไมโครโฟน (RECORD_AUDIO) ก่อน — Android ใช้สิทธิ์นี้กับการจับเสียงแอปอื่นด้วย"
-                                                        permLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-                                                    } else if (captureMode == ExternalCaptureMode.APP_AUDIO) {
-                                                        val intent = projMgr?.createScreenCaptureIntent()
-                                                        if (intent != null) {
-                                                            captureLauncher.launch(intent)
-                                                        } else {
-                                                            captureError = "อุปกรณ์นี้ไม่รองรับการจับเสียงจากแอปอื่น"
-                                                        }
-                                                    } else {
-                                                        streamer.stop()
-                                                        activeIdx = -1
-                                                        activeRadio = null
-                                                        startFgService("External Mic / Line-In", "HANAC-X Low-Latency DSP", withMic = true)
-                                                        appCapture.startMicOrLineCapture(hwSr) { msg ->
-                                                            captureError = msg
-                                                            captureActive = false
-                                                        }
-                                                        captureActive = true
-                                                        isPlaying = true
-                                                    }
-                                                },
+                                                onStart = { doStartCapture() },
                                                 onStop = {
                                                     DiagLog.log("CAPTURE", "stopped by user")
                                                     appCapture.stop()

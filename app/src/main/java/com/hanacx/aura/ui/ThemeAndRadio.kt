@@ -215,7 +215,17 @@ fun ThemeSettings(
             OutlinedButton(onClick = { titles.forEach { folds[it] = true } }) { Text("เปิดทั้งหมด", fontSize = 11.sp) }
         }
         Fold(titles[0], tokens, panelAlpha, true, "ธีมวัสดุ สีเน้น ลายจุด", themeId.title, Icons.Rounded.Palette) {
-            DspSliderRow("ซูมหน้าจอ UI (ย่อ/ขยายทั้งแอป)", AuraLook.uiZoom.toFloat(), 40f, 120f, "%", tokens) { AuraLook.uiZoom = it.toInt(); AuraLook.save(ctx) }
+            Text("ซูมหน้าจอ UI (ย่อ/ขยายทั้งแอป)", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                fun setZoom(v: Int) { AuraLook.uiZoom = v.coerceIn(40, 120); AuraLook.save(ctx) }
+                Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(tokens.elevated).border(1.dp, tokens.hairline, RoundedCornerShape(12.dp)).clickable { setZoom(AuraLook.uiZoom - 5) }, contentAlignment = Alignment.Center) {
+                    Text("−", color = tokens.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+                Box(Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(12.dp)).background(tokens.surface).border(1.dp, tokens.hairline, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                    Text("${AuraLook.uiZoom}%", color = tokens.accent, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+                Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(tokens.elevated).border(1.dp, tokens.hairline, RoundedCornerShape(12.dp)).clickable { setZoom(AuraLook.uiZoom + 5) }, contentAlignment = Alignment.Center) {
+                    Text("+", color = tokens.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+            }
+            PeqChips(listOf("60" to "60%", "70" to "70%", "80" to "80%", "100" to "100%"), { it.toInt() == AuraLook.uiZoom }, tokens, 4) { AuraLook.uiZoom = it.toInt(); AuraLook.save(ctx) }
             ThemePreviewPicker(themeId, tokens, onTheme)
             Text("สีเน้นอิสระ", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
