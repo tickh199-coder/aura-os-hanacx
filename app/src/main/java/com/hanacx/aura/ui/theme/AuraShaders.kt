@@ -267,11 +267,12 @@ fun InteractivePeqCanvas(
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
-            .height(240.dp)
+            .height(if (skin != null) 340.dp else 240.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(tokens.canvasBg)
             .drawWithContent {
                 drawContent()
+                if (skin != null) return@drawWithContent
                 // The "limiter wall": a glowing frame the curve can never leave. It heats from amber to red as the
                 // curve approaches +-12 dB, and two light comets race around it like track lights.
                 val inset = 1.2.dp.toPx()
@@ -391,14 +392,20 @@ fun InteractivePeqCanvas(
                 area.cubicTo(c1x, c1y, c2x, c2y, sx[i + 1], sy[i + 1]); top.cubicTo(c1x, c1y, c2x, c2y, sx[i + 1], sy[i + 1])
             }
             area.lineTo(size.width, size.height); area.close()
-            drawPath(area, Brush.verticalGradient(listOf(tokens.accent.copy(alpha = 0.95f), tokens.accent.copy(alpha = 0.62f))))
-            drawPath(top, tokens.accent.copy(alpha = 0.95f), style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round))
+            if (skin == null) {
+                drawPath(area, Brush.verticalGradient(listOf(tokens.accent.copy(alpha = 0.95f), tokens.accent.copy(alpha = 0.62f))))
+                drawPath(top, tokens.accent.copy(alpha = 0.95f), style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round))
+            } else {
+                // skinned graph: the spectrum is a quiet mist behind the curve, like the studio prototype
+                drawPath(area, Brush.verticalGradient(listOf(skin.colA2.copy(alpha = 0.16f), skin.colA1.copy(alpha = 0.02f))))
+                drawPath(top, skin.colA2.copy(alpha = 0.30f), style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round))
+            }
             val peakTrace = Path()
             for (i in 0 until count) {
                 val py = size.height - peakHold[i] * size.height * 0.80f
                 if (i == 0) peakTrace.moveTo(sx[i], py) else peakTrace.lineTo(sx[i], py)
             }
-            drawPath(peakTrace, tokens.accent.copy(alpha = 0.85f), style = Stroke(width = 0.9.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 5f))))
+            if (skin == null) drawPath(peakTrace, tokens.accent.copy(alpha = 0.85f), style = Stroke(width = 0.9.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 5f))))
             // what the system did beyond the setting (limiter / dynamics / loudness / resonances): red spikes over the contained mass
             if (preOk) {
                 val bw = size.width / count * 0.8f
@@ -506,7 +513,7 @@ fun InteractivePeqCanvas(
 
         // Every enabled band's own response in its colour (selected one filled), like a pro parametric EQ.
         bandCurves.forEachIndexed { i, br ->
-            if (br == null) return@forEachIndexed
+            if (br == null || skin != null) return@forEachIndexed
             val col = peqBandColor(i)
             val isSelB = i == selectedIdx
             val bp = Path(); val bf = Path(); bf.moveTo(0f, midY)
@@ -558,6 +565,18 @@ fun InteractivePeqCanvas(
             drawContext.canvas.nativeCanvas.drawText("+${prom.roundToInt()}", (x + 12f).coerceAtMost(size.width - 60f), 24f, textPaint)
         }
 
+        if (skin != null) {
+            // Harman-style ghost target (dashed), as in the prototype
+            val gp = Path()
+            for (i in 0..140) {
+                val gx = i / 140f * size.width
+                val f = exp(logMin + (gx / size.width) * (logMax - logMin))
+                val tgt = (if (f < 140f) 3.5f * (1f - f / 140f) else 0f) + (if (f > 1800f && f < 4500f) 2.2f * sin(((f - 1800f) / 2700f) * PI.toFloat()) else 0f)
+                val gy = midY - (softDb(tgt) / 16f) * (size.height * 0.38f)
+                if (i == 0) gp.moveTo(gx, gy) else gp.lineTo(gx, gy)
+            }
+            drawPath(gp, skin.colA2.copy(alpha = 0.30f), style = Stroke(1.2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f))))
+        }
         if (skin != null && PeqLook.creatures) with(scene) { drawCreatures(skin, PeqLook.companion) }
         if (skin == null) {
             // dB scale tags on the left edge, tinted to sit quietly behind the curve
@@ -574,7 +593,7 @@ fun InteractivePeqCanvas(
             drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.07f), Color.Transparent), startY = 0f, endY = size.height * 0.3f), size = Size(size.width, size.height * 0.3f))
         }
         // Headroom rails (±12 dB dashed): the limiter keeps the curve between these, no numbers on purpose.
-        for (sgn in listOf(-1f, 1f)) {
+        if (skin == null) for (sgn in listOf(-1f, 1f)) {
             val ry = midY - sgn * (softDb(12f) / 16f) * (size.height * 0.38f)
             drawLine(Color(0xFFF59E0B).copy(alpha = 0.28f), Offset(0f, ry), Offset(size.width, ry), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 9f)))
         }
@@ -584,6 +603,16 @@ fun InteractivePeqCanvas(
             val isSel = i == selectedIdx
             if (isSel) {
                 drawCircle(peqBandColor(i).copy(alpha = 0.30f), radius = 15.dp.toPx(), center = Offset(nx, ny))
+            }
+            if (skin != null) {
+                val rP = if (isSel) 10.dp.toPx() else 7.5.dp.toPx()
+                drawCircle(skin.colA1.copy(alpha = 0.28f * PeqLook.bloom + 0.1f), rP * 2f, Offset(nx, ny))
+                drawCircle(if (isSel) skin.colA2 else skin.colA1, rP, Offset(nx, ny))
+                drawCircle(Color(0xFF09090D), rP, Offset(nx, ny), style = Stroke(2.dp.toPx()))
+                val tw = textPaint.measureText((i + 1).toString())
+                val tp = Paint().apply { isAntiAlias = true; color = android.graphics.Color.rgb(9, 9, 13); textSize = 25f; isFakeBoldText = true; typeface = android.graphics.Typeface.DEFAULT_BOLD }
+                drawContext.canvas.nativeCanvas.drawText((i + 1).toString(), nx - tp.measureText((i + 1).toString()) / 2f, ny + 9f, tp)
+                return@forEachIndexed
             }
             val rNode = if (isSel) 7.5.dp.toPx() else 5.dp.toPx()
             drawCircle(Color.Black.copy(alpha = 0.55f), radius = rNode, center = Offset(nx, ny))
