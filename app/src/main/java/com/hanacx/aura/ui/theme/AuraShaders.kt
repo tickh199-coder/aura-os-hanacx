@@ -425,19 +425,32 @@ fun InteractivePeqCanvas(
         val skinPath = skinScratch
         val midY = size.height * 0.5f
         val lastIdx = (curveDb32.size - 1).coerceAtLeast(1)
-        for (i in curveDb32.indices) {
-            val x = (i / lastIdx.toFloat()) * size.width
-            val y = midY - (softDb(curveDb32[i]) / 16f) * (size.height * 0.38f)
-            if (i == 0) { path.moveTo(x, y); fillPath.moveTo(x, midY); fillPath.lineTo(x, y) }
-            else { path.lineTo(x, y); fillPath.lineTo(x, y) }
+        run {
+            // Catmull-Rom through the 32 curve points so the line is silky instead of a polyline.
+            val m = curveDb32.size
+            val px = FloatArray(m) { (it / lastIdx.toFloat()) * size.width }
+            val py = FloatArray(m) { midY - (softDb(curveDb32[it]) / 16f) * (size.height * 0.38f) }
+            path.moveTo(px[0], py[0]); fillPath.moveTo(px[0], midY); fillPath.lineTo(px[0], py[0])
+            for (i in 0 until m - 1) {
+                val i0 = max(i - 1, 0); val i3 = min(i + 2, m - 1)
+                val c1x = px[i] + (px[i + 1] - px[i0]) / 6f; val c1y = py[i] + (py[i + 1] - py[i0]) / 6f
+                val c2x = px[i + 1] - (px[i3] - px[i]) / 6f; val c2y = py[i + 1] - (py[i3] - py[i]) / 6f
+                path.cubicTo(c1x, c1y, c2x, c2y, px[i + 1], py[i + 1]); fillPath.cubicTo(c1x, c1y, c2x, c2y, px[i + 1], py[i + 1])
+            }
         }
         fillPath.lineTo(size.width, midY)
         fillPath.close()
         // EQ curve: solid accent mass from the 0 dB line (like the web), with a soft glow and a bright rim.
         if (skin == null) {
-            drawPath(fillPath, tokens.accent.copy(alpha = 0.66f))
-            drawPath(path, tokens.accent.copy(alpha = 0.35f), style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round))
-            drawPath(path, androidx.compose.ui.graphics.lerp(tokens.accent, Color.White, 0.35f), style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round))
+            // Mass gets denser the further the curve strays from 0 dB (boost above, cut below).
+            drawPath(fillPath, Brush.verticalGradient(
+                0f to tokens.accent.copy(alpha = 0.78f), 0.5f to tokens.accent.copy(alpha = 0.22f), 1f to tokens.accent.copy(alpha = 0.78f),
+                startY = 0f, endY = size.height
+            ))
+            drawPath(path, tokens.accent.copy(alpha = 0.30f), style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(path, tokens.accent.copy(alpha = 0.45f), style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(path, Brush.horizontalGradient(listOf(androidx.compose.ui.graphics.lerp(tokens.accent, Color.White, 0.25f), Color.White, androidx.compose.ui.graphics.lerp(tokens.accent, Color.White, 0.25f)), 0f, size.width),
+                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         } else {
             drawPath(fillPath, Brush.verticalGradient(listOf(skin.colA1.copy(alpha = 0.34f), skin.colA2.copy(alpha = 0.04f))))
             val n = 160
@@ -546,6 +559,20 @@ fun InteractivePeqCanvas(
         }
 
         if (skin != null && PeqLook.creatures) with(scene) { drawCreatures(skin, PeqLook.companion) }
+        if (skin == null) {
+            // dB scale tags on the left edge, tinted to sit quietly behind the curve
+            for (db in listOf(12f, 6f, 0f, -6f, -12f)) {
+                val ly = midY - (softDb(db) / 16f) * (size.height * 0.38f)
+                drawContext.canvas.nativeCanvas.drawText(if (db > 0) "+${db.toInt()}" else "${db.toInt()}", 6f, ly - 5f, textPaint)
+            }
+            // guide line through the selected band
+            bands.getOrNull(selectedIdx)?.let { sb ->
+                val gx = ((ln(sb.fc.coerceIn(20f, 20000f)) - logMin) / (logMax - logMin)) * size.width
+                drawLine(peqBandColor(selectedIdx).copy(alpha = 0.35f), Offset(gx, 0f), Offset(gx, size.height), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 6f)))
+            }
+            // soft glass highlight along the top edge
+            drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.07f), Color.Transparent), startY = 0f, endY = size.height * 0.3f), size = Size(size.width, size.height * 0.3f))
+        }
         // Headroom rails (±12 dB dashed): the limiter keeps the curve between these, no numbers on purpose.
         for (sgn in listOf(-1f, 1f)) {
             val ry = midY - sgn * (softDb(12f) / 16f) * (size.height * 0.38f)
