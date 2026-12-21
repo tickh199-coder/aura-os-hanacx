@@ -30,6 +30,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import com.hanacx.aura.model.*
+import com.hanacx.aura.ui.PeqLook
+import com.hanacx.aura.ui.PeqScene
+import com.hanacx.aura.ui.PeqSkins
+import com.hanacx.aura.ui.createPeqShader
+import com.hanacx.aura.ui.drawSkinBackdrop
+import com.hanacx.aura.ui.drawSkinCurve
+import com.hanacx.aura.ui.rememberPeqSceneClock
 import kotlin.math.*
 
 private const val AURORA_2_AGSL = """
@@ -219,6 +226,16 @@ fun InteractivePeqCanvas(
     distillTolDb: Float = 2f,
     realSpeed: Float = 0.5f
 ) {
+    val skin = PeqSkins.byId(PeqLook.skin)
+    @Suppress("NAME_SHADOWING")
+    val tokens = if (skin == null) tokens else tokens.copy(
+        accent = skin.colA1, canvasBg = skin.colBg, isLight = skin.light,
+        textMuted = if (skin.light) Color(0xFF475569) else tokens.textMuted
+    )
+    val scene = remember { PeqScene() }
+    val skinScratch = remember { Path() }
+    val skinShader = remember { createPeqShader() }
+    val skinTick = rememberPeqSceneClock(scene, skin != null, skin)
     val haptic = LocalHapticFeedback.current
     val logMin = ln(20f)
     val logMax = ln(20000f)
@@ -321,6 +338,14 @@ fun InteractivePeqCanvas(
                 )
             }
     ) {
+        if (skin != null) {
+            skinTick.longValue   // redraw every scene frame
+            var bsum = 0f
+            for (i in 0 until min(8, spectrum64.size)) bsum += spectrum64[i]
+            scene.sub += ((bsum / 8f - 0.3f).coerceIn(0f, 1f) - scene.sub) * 0.15f
+            scene.w = size.width; scene.h = size.height
+            drawSkinBackdrop(scene, skin, skinShader, PeqLook.oled, PeqSkins.effAtmos(skin), PeqLook.tension, PeqLook.gpuWater)
+        }
         // Subtle radial ambient glow inside the analyzer glass well
         drawRect(
             Brush.radialGradient(
@@ -397,6 +422,7 @@ fun InteractivePeqCanvas(
 
         val path = Path()
         val fillPath = Path()
+        val skinPath = skinScratch
         val midY = size.height * 0.5f
         val lastIdx = (curveDb32.size - 1).coerceAtLeast(1)
         for (i in curveDb32.indices) {
@@ -408,9 +434,24 @@ fun InteractivePeqCanvas(
         fillPath.lineTo(size.width, midY)
         fillPath.close()
         // EQ curve: solid accent mass from the 0 dB line (like the web), with a soft glow and a bright rim.
-        drawPath(fillPath, tokens.accent.copy(alpha = 0.66f))
-        drawPath(path, tokens.accent.copy(alpha = 0.35f), style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round))
-        drawPath(path, androidx.compose.ui.graphics.lerp(tokens.accent, Color.White, 0.35f), style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round))
+        if (skin == null) {
+            drawPath(fillPath, tokens.accent.copy(alpha = 0.66f))
+            drawPath(path, tokens.accent.copy(alpha = 0.35f), style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round))
+            drawPath(path, androidx.compose.ui.graphics.lerp(tokens.accent, Color.White, 0.35f), style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round))
+        } else {
+            drawPath(fillPath, Brush.verticalGradient(listOf(skin.colA1.copy(alpha = 0.34f), skin.colA2.copy(alpha = 0.04f))))
+            val n = 160
+            val cxs = FloatArray(n); val cys = FloatArray(n)
+            for (i in 0 until n) {
+                val fx = i / (n - 1f) * lastIdx
+                val i0 = fx.toInt().coerceIn(0, lastIdx); val i1 = min(i0 + 1, lastIdx)
+                val db = curveDb32[i0] + (curveDb32[i1] - curveDb32[i0]) * (fx - i0)
+                cxs[i] = i / (n - 1f) * size.width
+                cys[i] = midY - (softDb(db) / 16f) * (size.height * 0.38f)
+            }
+            scene.curveY = { x -> cys[((x / size.width) * (n - 1)).toInt().coerceIn(0, n - 1)] }
+            drawSkinCurve(PeqSkins.effCurve(skin), cxs, cys, n, skin, scene.time, scene.sub, PeqLook.tension, PeqLook.bloom, skinPath)
+        }
 
         // REAL: measured response (post / pre spectrum, minus the pre-amp) over the set curve. The ribbon between them
         // is the system acting: pink = it pushed above the setting, cyan = it pulled below it.
@@ -504,6 +545,7 @@ fun InteractivePeqCanvas(
             drawContext.canvas.nativeCanvas.drawText("+${prom.roundToInt()}", (x + 12f).coerceAtMost(size.width - 60f), 24f, textPaint)
         }
 
+        if (skin != null && PeqLook.creatures) with(scene) { drawCreatures(skin, PeqLook.companion) }
         // Headroom rails (±12 dB dashed): the limiter keeps the curve between these, no numbers on purpose.
         for (sgn in listOf(-1f, 1f)) {
             val ry = midY - sgn * (softDb(12f) / 16f) * (size.height * 0.38f)

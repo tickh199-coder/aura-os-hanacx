@@ -22,6 +22,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -344,22 +347,8 @@ fun ThemeSettings(
             ImageSlot(AuraImageKind.BRAND, tokens)
             OutlinedButton(onClick = { AuraLook.reset(ctx) }) { Text("รีเซ็ตค่าลักษณะทั้งหมดในหน้านี้", fontSize = 11.sp) }
         }
-        Fold(titles[5], tokens, panelAlpha, false, "กลั่นกราฟ ผลจริง ธีมกราฟิก", PeqLook.themes.first { it.first == PeqLook.theme }.second, Icons.Rounded.GraphicEq) {
-            Text("ธีมกราฟิก", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            PeqLook.themes.forEach { (id, label) ->
-                val on = PeqLook.theme == id
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) tokens.accent.copy(0.16f) else tokens.elevated)
-                        .border(1.dp, if (on) tokens.accent else tokens.hairline, RoundedCornerShape(12.dp))
-                        .clickable { PeqLook.theme = id; PeqLook.save(ctx) }.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) { Text(label, color = if (on) tokens.accent else tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-            }
-            Text("ธีมใหม่จะเพิ่มเข้ามาที่นี่ภายหลัง", color = tokens.textMuted, fontSize = 11.sp)
-            SwitchRow("กลั่นกราฟ (DISTILL)", "สเปกตรัมไม่กระเพื่อมเกินเส้นที่ตั้ง ส่วนที่ระบบดันเกินแสดงเป็นแท่งแดง", PeqLook.distill, tokens) { PeqLook.distill = it; PeqLook.save(ctx) }
-            if (PeqLook.distill) DspSliderRow("เพดานเผื่อ", PeqLook.distillTol, 0f, 8f, " dB", tokens) { PeqLook.distillTol = it; PeqLook.save(ctx) }
-            SwitchRow("เส้นผลจริง (REAL)", "เส้นขาวผลจริงหลัง DSP + แท่งชมพู/ฟ้าบอกว่าระบบดัน/ดึงต่างจากที่ตั้ง", PeqLook.showReal, tokens) { PeqLook.showReal = it; PeqLook.save(ctx) }
-            if (PeqLook.showReal) DspSliderRow("ความไวเส้นผลจริง", PeqLook.realSpeed * 100f, 0f, 100f, "%", tokens) { PeqLook.realSpeed = it / 100f; PeqLook.save(ctx) }
+        Fold(titles[5], tokens, panelAlpha, false, "สกิน สัตว์ เส้นกราฟ บรรยากาศ", PeqSkins.byId(PeqLook.skin)?.name ?: "Classic", Icons.Rounded.GraphicEq) {
+            PeqSkinSettings(tokens)
             OutlinedButton(onClick = { PeqLook.reset(ctx) }) { Text("รีเซ็ต True PEQ Response", fontSize = 11.sp) }
         }
     }
@@ -409,3 +398,89 @@ fun ImageSlot(kind: AuraImageKind, tokens: AuraThemeTokens) {
     }
 }
 
+
+
+@Composable
+private fun PeqChips(options: List<Pair<String, String>>, isOn: (String) -> Boolean, tokens: AuraThemeTokens, perRow: Int = 3, onClick: (String) -> Unit) {
+    options.chunked(perRow).forEach { row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            row.forEach { (id, label) ->
+                val on = isOn(id)
+                Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (on) tokens.accent.copy(0.18f) else tokens.elevated)
+                        .border(1.dp, if (on) tokens.accent else tokens.hairline, RoundedCornerShape(10.dp))
+                        .clickable { onClick(id) }.padding(horizontal = 6.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) { Text(label, color = if (on) tokens.accent else tokens.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+}
+
+/** A live miniature of the chosen skin: same backdrop, curve style and creatures as the real graph, on a demo curve. */
+@Composable
+private fun PeqSkinPreview(skin: PeqSkin?, tokens: AuraThemeTokens) {
+    val scene = remember { PeqScene() }
+    val scratch = remember { Path() }
+    val shader = remember { createPeqShader() }
+    val tick = rememberPeqSceneClock(scene, skin != null, skin)
+    Canvas(Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(14.dp)).background(skin?.colBg ?: tokens.canvasBg)) {
+        if (skin == null) {
+            drawRect(Brush.verticalGradient(listOf(tokens.canvasBg, tokens.elevated)))
+            return@Canvas
+        }
+        tick.longValue
+        scene.w = size.width; scene.h = size.height
+        val n = 120
+        val xs = FloatArray(n) { it / (n - 1f) * size.width }
+        val ys = FloatArray(n) { i ->
+            val x = i / (n - 1f)
+            size.height * (0.5f - 0.2f * kotlin.math.sin(x * 6.2f + 0.6f) * (0.5f + 0.5f * x) - 0.1f * kotlin.math.exp(-((x - 0.2f) * (x - 0.2f)) * 60f))
+        }
+        scene.curveY = { x -> ys[((x / size.width) * (n - 1)).toInt().coerceIn(0, n - 1)] }
+        drawSkinBackdrop(scene, skin, shader, PeqLook.oled, PeqSkins.effAtmos(skin), PeqLook.tension, PeqLook.gpuWater)
+        drawSkinCurve(PeqSkins.effCurve(skin), xs, ys, n, skin, scene.time, scene.sub, PeqLook.tension, PeqLook.bloom, scratch)
+        if (PeqLook.creatures) with(scene) { drawCreatures(skin, PeqLook.companion) }
+    }
+}
+
+@Composable
+private fun PeqSkinSettings(tokens: AuraThemeTokens) {
+    val ctx = LocalContext.current
+    fun save() = PeqLook.save(ctx)
+    val skin = PeqSkins.byId(PeqLook.skin)
+    PeqSkinPreview(skin, tokens)
+    Text("ธีมกราฟิก", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    Text("Classic = กราฟแบบเดิม  •  เลือกสกินแล้วดูผลได้ที่หน้า ปรับแต่งเสียง → True PEQ Response", color = tokens.textMuted, fontSize = 11.sp)
+    PeqChips(listOf("classic" to "Classic") + PeqSkins.all.map { it.id to it.name }, { it == PeqLook.skin }, tokens, 2) { PeqLook.skin = it; save() }
+    if (skin != null) {
+        Text("เส้นกราฟ", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        PeqChips(listOf("" to "ตามสกิน") + PeqSkins.curves, { it == PeqLook.curveStyle }, tokens) { PeqLook.curveStyle = it; save() }
+        SwitchRow("สัตว์ในกราฟ", "สัตว์ลอยตามเส้น EQ และขยับตามเบส", PeqLook.creatures, tokens) { PeqLook.creatures = it; save() }
+        if (PeqLook.creatures) {
+            Text("สัตว์หลัก", color = tokens.textMuted, fontSize = 11.sp)
+            PeqChips(listOf("" to "ตามสกิน") + PeqSkins.creatures, { it == PeqLook.c1 }, tokens) { PeqLook.c1 = it; save() }
+            SwitchRow("สัตว์คู่หู", null, PeqLook.companion, tokens) { PeqLook.companion = it; save() }
+            if (PeqLook.companion) PeqChips(listOf("" to "ตามสกิน") + PeqSkins.creatures, { it == PeqLook.c2 }, tokens) { PeqLook.c2 = it; save() }
+            DspSliderRow("ความเร็วการเคลื่อนไหว", PeqLook.speed * 100f, 30f, 200f, "%", tokens) { PeqLook.speed = it / 100f; save() }
+        }
+        Text("บรรยากาศ (เลือกซ้อนได้)", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        val cur = PeqSkins.effAtmos(skin)
+        PeqChips(listOf("" to "ตามสกิน", "none" to "ปิด") + PeqSkins.atmosList, { id -> if (id == "") PeqLook.atmos == "" else if (id == "none") PeqLook.atmos == "none" else id in cur }, tokens) { id ->
+            PeqLook.atmos = when (id) {
+                "", "none" -> id
+                else -> (if (id in cur) cur - id else cur + id).let { if (it.isEmpty()) "none" else it.joinToString(",") }
+            }
+            save()
+        }
+        DspSliderRow("ความตึงผิวน้ำ", PeqLook.tension * 100f, 0f, 100f, "%", tokens) { PeqLook.tension = it / 100f; save() }
+        DspSliderRow("แสงเรือง (Bloom)", PeqLook.bloom * 100f, 0f, 100f, "%", tokens) { PeqLook.bloom = it / 100f; save() }
+        SwitchRow("พื้นหลังดำสนิท (OLED)", "ปิดสีพื้นของสกิน ประหยัดแบตบนจอ OLED", PeqLook.oled, tokens) { PeqLook.oled = it; save() }
+        SwitchRow("ผิวน้ำ GPU (Android 13+)", "แสงน้ำแบบ shader สำหรับสไตล์น้ำ/ออโรร่า/โอปอล/ผ้าไหม", PeqLook.gpuWater, tokens) { PeqLook.gpuWater = it; save() }
+    }
+    SwitchRow("กลั่นกราฟ (DISTILL)", "สเปกตรัมไม่กระเพื่อมเกินเส้นที่ตั้ง ส่วนที่ระบบดันเกินแสดงเป็นแท่งแดง", PeqLook.distill, tokens) { PeqLook.distill = it; save() }
+    if (PeqLook.distill) DspSliderRow("เพดานเผื่อ", PeqLook.distillTol, 0f, 8f, " dB", tokens) { PeqLook.distillTol = it; save() }
+    SwitchRow("เส้นผลจริง (REAL)", "เส้นขาวผลจริงหลัง DSP + แท่งชมพู/ฟ้าบอกว่าระบบดัน/ดึงต่างจากที่ตั้ง", PeqLook.showReal, tokens) { PeqLook.showReal = it; save() }
+    if (PeqLook.showReal) DspSliderRow("ความไวเส้นผลจริง", PeqLook.realSpeed * 100f, 0f, 100f, "%", tokens) { PeqLook.realSpeed = it / 100f; save() }
+}

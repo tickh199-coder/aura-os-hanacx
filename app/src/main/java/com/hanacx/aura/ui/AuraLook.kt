@@ -105,19 +105,39 @@ object PeqLook {
     var showReal by mutableStateOf(false)
     var distillTol by mutableFloatStateOf(2f)
     var realSpeed by mutableFloatStateOf(0.5f)
-    /** Graphic theme id. Only "classic" exists for now; extra themes register here. */
-    var theme by mutableStateOf("classic")
-    val themes = listOf("classic" to "Classic (แบบเดิม)")
+    /** Graphic skin id: "classic" = the original graph, otherwise one of PeqSkins.all. */
+    var skin by mutableStateOf("classic")
+    var curveStyle by mutableStateOf("")      // "" = the skin's own style
+    var c1 by mutableStateOf("")              // "" = the skin's own creature
+    var c2 by mutableStateOf("")
+    var atmos by mutableStateOf("")           // "" = skin default; "none" = off; otherwise comma separated ids
+    var creatures by mutableStateOf(true)
+    var companion by mutableStateOf(true)
+    var speed by mutableFloatStateOf(1f)
+    var tension by mutableFloatStateOf(0.85f)
+    var bloom by mutableFloatStateOf(0.7f)
+    var oled by mutableStateOf(false)
+    var gpuWater by mutableStateOf(true)
 
     fun load(c: Context) {
         val p = c.getSharedPreferences(P, Context.MODE_PRIVATE)
         distill = p.getBoolean("di", false); showReal = p.getBoolean("re", false)
         distillTol = p.getFloat("dt", 2f).coerceIn(0f, 8f); realSpeed = p.getFloat("rs", 0.5f).coerceIn(0f, 1f)
-        theme = p.getString("th", "classic")?.takeIf { t -> themes.any { it.first == t } } ?: "classic"
+        skin = p.getString("sk", "classic")?.takeIf { it == "classic" || PeqSkins.byId(it) != null } ?: "classic"
+        curveStyle = p.getString("cs", "") ?: ""; c1 = p.getString("c1", "") ?: ""; c2 = p.getString("c2", "") ?: ""
+        atmos = p.getString("at", "") ?: ""
+        creatures = p.getBoolean("cr", true); companion = p.getBoolean("co", true)
+        speed = p.getFloat("sp", 1f).coerceIn(0.3f, 2f); tension = p.getFloat("te", 0.85f).coerceIn(0f, 1f); bloom = p.getFloat("bl", 0.7f).coerceIn(0f, 1f)
+        oled = p.getBoolean("ol", false); gpuWater = p.getBoolean("gw", true)
     }
     fun save(c: Context) {
         c.getSharedPreferences(P, Context.MODE_PRIVATE).edit().putBoolean("di", distill).putBoolean("re", showReal)
-            .putFloat("dt", distillTol).putFloat("rs", realSpeed).putString("th", theme).apply()
+            .putFloat("dt", distillTol).putFloat("rs", realSpeed).putString("sk", skin).putString("cs", curveStyle)
+            .putString("c1", c1).putString("c2", c2).putString("at", atmos).putBoolean("cr", creatures).putBoolean("co", companion)
+            .putFloat("sp", speed).putFloat("te", tension).putFloat("bl", bloom).putBoolean("ol", oled).putBoolean("gw", gpuWater).apply()
     }
-    fun reset(c: Context) { distill = false; showReal = false; distillTol = 2f; realSpeed = 0.5f; theme = "classic"; save(c) }
+    fun reset(c: Context) {
+        distill = false; showReal = false; distillTol = 2f; realSpeed = 0.5f; skin = "classic"; curveStyle = ""; c1 = ""; c2 = ""; atmos = ""
+        creatures = true; companion = true; speed = 1f; tension = 0.85f; bloom = 0.7f; oled = false; gpuWater = true; save(c)
+    }
 }
