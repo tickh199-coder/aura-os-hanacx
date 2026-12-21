@@ -104,7 +104,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
         }
     }
 
-    val savedTheme = remember { AuraLook.load(ctx); AuraLook.loadTheme(ctx) }
+    val savedTheme = remember { AuraLook.load(ctx); PeqLook.load(ctx); AuraLook.loadTheme(ctx) }
     var themeId by remember { mutableStateOf(AuraThemeId.entries.firstOrNull { it.name == savedTheme?.theme } ?: AuraThemeId.OLED) }
     var customAccent by remember { mutableStateOf<Color?>(savedTheme?.accent?.let { Color(it) }) }
     var auroraPal by remember { mutableStateOf(AuroraPalette.entries.firstOrNull { it.name == savedTheme?.aurora } ?: AuroraPalette.NORTHERN) }

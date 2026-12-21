@@ -96,3 +96,28 @@ object AuraLook {
             }.apply()
     }
 }
+
+
+/** True PEQ Response options. Defaults reproduce the original graph; everything extra is opt-in from Settings → Theme. */
+object PeqLook {
+    private const val P = "hx_peq_look"
+    var distill by mutableStateOf(false)
+    var showReal by mutableStateOf(false)
+    var distillTol by mutableFloatStateOf(2f)
+    var realSpeed by mutableFloatStateOf(0.5f)
+    /** Graphic theme id. Only "classic" exists for now; extra themes register here. */
+    var theme by mutableStateOf("classic")
+    val themes = listOf("classic" to "Classic (แบบเดิม)")
+
+    fun load(c: Context) {
+        val p = c.getSharedPreferences(P, Context.MODE_PRIVATE)
+        distill = p.getBoolean("di", false); showReal = p.getBoolean("re", false)
+        distillTol = p.getFloat("dt", 2f).coerceIn(0f, 8f); realSpeed = p.getFloat("rs", 0.5f).coerceIn(0f, 1f)
+        theme = p.getString("th", "classic")?.takeIf { t -> themes.any { it.first == t } } ?: "classic"
+    }
+    fun save(c: Context) {
+        c.getSharedPreferences(P, Context.MODE_PRIVATE).edit().putBoolean("di", distill).putBoolean("re", showReal)
+            .putFloat("dt", distillTol).putFloat("rs", realSpeed).putString("th", theme).apply()
+    }
+    fun reset(c: Context) { distill = false; showReal = false; distillTol = 2f; realSpeed = 0.5f; theme = "classic"; save(c) }
+}

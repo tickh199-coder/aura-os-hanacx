@@ -203,7 +203,8 @@ fun ThemeSettings(
     onDotGrid: (Boolean) -> Unit, onAlpha: (Float) -> Unit, onFontScale: (UiFontScale) -> Unit
 ) {
     val ctx = LocalContext.current
-    val titles = listOf("ธีมและสี", "ตอบสนองเพลง", "พื้นหลังและแสง", "ความโปร่งใสและสกิน", "ปุ่มและรูปปก")
+    remember { PeqLook.load(ctx); 0 }
+    val titles = listOf("ธีมและสี", "ตอบสนองเพลง", "พื้นหลังและแสง", "ความโปร่งใสและสกิน", "ปุ่มและรูปปก", "ธีม True PEQ Response")
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("${titles.size} หมวด", Modifier.weight(1f), color = tokens.textMuted, fontSize = 11.sp)
@@ -342,6 +343,24 @@ fun ThemeSettings(
             Text("Brand icon (โลโก้มุมซ้ายบน)", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             ImageSlot(AuraImageKind.BRAND, tokens)
             OutlinedButton(onClick = { AuraLook.reset(ctx) }) { Text("รีเซ็ตค่าลักษณะทั้งหมดในหน้านี้", fontSize = 11.sp) }
+        }
+        Fold(titles[5], tokens, panelAlpha, false, "กลั่นกราฟ ผลจริง ธีมกราฟิก", PeqLook.themes.first { it.first == PeqLook.theme }.second, Icons.Rounded.GraphicEq) {
+            Text("ธีมกราฟิก", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            PeqLook.themes.forEach { (id, label) ->
+                val on = PeqLook.theme == id
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) tokens.accent.copy(0.16f) else tokens.elevated)
+                        .border(1.dp, if (on) tokens.accent else tokens.hairline, RoundedCornerShape(12.dp))
+                        .clickable { PeqLook.theme = id; PeqLook.save(ctx) }.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) { Text(label, color = if (on) tokens.accent else tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+            }
+            Text("ธีมใหม่จะเพิ่มเข้ามาที่นี่ภายหลัง", color = tokens.textMuted, fontSize = 11.sp)
+            SwitchRow("กลั่นกราฟ (DISTILL)", "สเปกตรัมไม่กระเพื่อมเกินเส้นที่ตั้ง ส่วนที่ระบบดันเกินแสดงเป็นแท่งแดง", PeqLook.distill, tokens) { PeqLook.distill = it; PeqLook.save(ctx) }
+            if (PeqLook.distill) DspSliderRow("เพดานเผื่อ", PeqLook.distillTol, 0f, 8f, " dB", tokens) { PeqLook.distillTol = it; PeqLook.save(ctx) }
+            SwitchRow("เส้นผลจริง (REAL)", "เส้นขาวผลจริงหลัง DSP + แท่งชมพู/ฟ้าบอกว่าระบบดัน/ดึงต่างจากที่ตั้ง", PeqLook.showReal, tokens) { PeqLook.showReal = it; PeqLook.save(ctx) }
+            if (PeqLook.showReal) DspSliderRow("ความไวเส้นผลจริง", PeqLook.realSpeed * 100f, 0f, 100f, "%", tokens) { PeqLook.realSpeed = it / 100f; PeqLook.save(ctx) }
+            OutlinedButton(onClick = { PeqLook.reset(ctx) }) { Text("รีเซ็ต True PEQ Response", fontSize = 11.sp) }
         }
     }
 }
