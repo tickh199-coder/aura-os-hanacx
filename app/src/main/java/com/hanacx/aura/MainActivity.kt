@@ -127,8 +127,9 @@ fun AuraRootApp(hwSr: Int = 48000) {
     val tokens = rememberAnimatedThemeTokens(themeId, effAccent)
 
     val baseDensity = LocalDensity.current
-    val scaledDensity = remember(baseDensity, uiFontScale) {
-        Density(baseDensity.density, uiFontScale.scale)   // design size = 100%: the phone's own font size is NOT multiplied in (it made text overflow); pick the size in Settings
+    val uiZoom = AuraLook.uiZoom / 100f
+    val scaledDensity = remember(baseDensity, uiFontScale, uiZoom) {
+        Density(baseDensity.density * uiZoom, uiFontScale.scale)   // design size = 100%: the phone's own font size is NOT multiplied in (it made text overflow); pick the size in Settings
     }
 
     val colorScheme = if (tokens.isLight) {
@@ -442,7 +443,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                     bottomBar = {
                         Column(Modifier.navigationBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             AnimatedVisibility(
-                                visible = activeIdx >= 0 || activeRadio != null || captureActive,
+                                visible = (activeIdx >= 0 || activeRadio != null || captureActive) && !showNowPlaying,
                                 enter = slideInVertically { it / 2 } + fadeIn(),
                                 exit = slideOutVertically { it / 2 } + fadeOut()
                             ) {

@@ -47,6 +47,8 @@ object AuraLook {
     var depth by mutableIntStateOf(100)
     var barOpacity by mutableIntStateOf(100)
     var skin by mutableStateOf("")
+    // whole-app zoom (percent of the design size)
+    var uiZoom by mutableIntStateOf(60)
     // knobs
     var knobStyle by mutableStateOf(KnobStyle.MATTE)
     var knobGlow by mutableFloatStateOf(1f)
@@ -62,6 +64,7 @@ object AuraLook {
         skin = p.getString("sk", "") ?: ""
         knobStyle = KnobStyle.entries.firstOrNull { it.name == p.getString("ks", "") } ?: KnobStyle.MATTE
         knobGlow = p.getFloat("kg", 1f).coerceIn(0f, 1.5f)
+        uiZoom = p.getInt("uz", 60).coerceIn(40, 120)
     }
     fun save(c: Context) {
         c.getSharedPreferences(P, Context.MODE_PRIVATE).edit()
@@ -69,7 +72,7 @@ object AuraLook {
             .putInt("wo", wpOpacity).putInt("wb", wpBlur).putInt("wt", wpTint)
             .putBoolean("io", idleOn).putInt("is", idleSec)
             .putInt("gl", gloss).putInt("eg", edgeGlow).putInt("dp", depth).putInt("bo", barOpacity).putString("sk", skin)
-            .putString("ks", knobStyle.name).putFloat("kg", knobGlow).apply()
+            .putInt("uz", uiZoom).putString("ks", knobStyle.name).putFloat("kg", knobGlow).apply()
     }
     fun resetSkin(c: Context) { gloss = 100; edgeGlow = 100; depth = 100; barOpacity = 100; skin = ""; save(c) }
     fun reset(c: Context) {

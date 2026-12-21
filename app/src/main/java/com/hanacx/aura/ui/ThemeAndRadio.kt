@@ -211,6 +211,7 @@ fun ThemeSettings(
             OutlinedButton(onClick = { titles.forEach { folds[it] = true } }) { Text("เปิดทั้งหมด", fontSize = 11.sp) }
         }
         Fold(titles[0], tokens, panelAlpha, true, "ธีมวัสดุ สีเน้น ลายจุด", themeId.title, Icons.Rounded.Palette) {
+            DspSliderRow("ซูมหน้าจอ UI (ย่อ/ขยายทั้งแอป)", AuraLook.uiZoom.toFloat(), 40f, 120f, "%", tokens) { AuraLook.uiZoom = it.toInt(); AuraLook.save(ctx) }
             ThemePreviewPicker(themeId, tokens, onTheme)
             Text("สีเน้นอิสระ", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

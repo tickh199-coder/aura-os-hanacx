@@ -200,13 +200,12 @@ private fun TrackRowCard(t: LocalTrack, active: Boolean, playing: Boolean, token
     ) {
         Box(contentAlignment = Alignment.Center) {
             TrackThumb(t.uri, 58.dp, tokens)
-            if (active) {
-                Box(Modifier.size(58.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)))
-                EqBars(Color.White, playing, Modifier.size(width = 22.dp, height = 20.dp))
-            }
         }
         Column(Modifier.weight(1f)) {
-            Text(t.title, color = tokens.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (active) EqBars(tokens.accent, playing, Modifier.size(width = 14.dp, height = 12.dp))
+                Text(t.title, color = tokens.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            }
             Text(
                 listOf(t.artist, t.format).filter { it.isNotBlank() }.joinToString(" • ") + if (t.lrc != null) " • LRC" else "",
                 color = tokens.textSecondary, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
