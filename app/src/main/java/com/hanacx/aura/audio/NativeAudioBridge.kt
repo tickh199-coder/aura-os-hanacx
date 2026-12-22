@@ -482,6 +482,15 @@ class AuraAppCaptureSession {
     private var job: Job? = null
 
     @Volatile var inputLevelDb: Float = -60f
+    @Volatile private var capReads = 0L
+    @Volatile private var capPeakEver = 0f
+    @Volatile private var capT0 = 0L
+    @Volatile private var capFirstAudioMs = -1L
+    /** One-line capture health summary for the diagnostic log (reads delivered, loudest sample ever seen, time to first sound). */
+    fun captureStats(): String {
+        val pk = if (capPeakEver > 1e-5f) "%.1f".format(20f * log10(capPeakEver)) else "-inf"
+        return "reads=$capReads peakEver=${pk}dBFS firstAudio=${if (capFirstAudioMs < 0) "never" else "${capFirstAudioMs}ms"}"
+    }
         private set
     @Volatile var activeSampleRate: Int = 48000
         private set
@@ -611,6 +620,7 @@ class AuraAppCaptureSession {
         onError: (String) -> Unit
     ) {
         record = rec
+        capReads = 0; capPeakEver = 0f; capFirstAudioMs = -1L; capT0 = System.currentTimeMillis()
         NativeAudioBridge.clearDeck(0)
         NativeAudioBridge.setCaptureMode(true)   // engine switches to drift-compensated reading for live input
         NativeAudioBridge.setActiveDeck(0, 0)
@@ -675,6 +685,9 @@ class AuraAppCaptureSession {
             val a = abs(buf[i])
             if (a > peak) peak = a
         }
+        capReads++
+        if (peak > capPeakEver) capPeakEver = peak
+        if (peak > 1e-4f && capFirstAudioMs < 0) capFirstAudioMs = System.currentTimeMillis() - capT0
         val db = if (peak > 1e-4f) (20f * log10(peak)).coerceIn(-60f, 0f) else -60f
         inputLevelDb = inputLevelDb * 0.7f + db * 0.3f
     }

@@ -257,10 +257,10 @@ fun AuraRootApp(hwSr: Int = 48000) {
                     }
                     frameTick++
                     captureLevelDb = if (captureActive) appCapture.inputLevelDb else -60f
-                    if (captureActive && captureMode == ExternalCaptureMode.APP_AUDIO && captureError == null && System.currentTimeMillis() - captureT0 > 6000 && captureLevelDb < -85f && !captureSilentWarned) {
+                    if (captureActive && captureMode == ExternalCaptureMode.APP_AUDIO && captureError == null && System.currentTimeMillis() - captureT0 > 6000 && captureLevelDb <= -59f && !captureSilentWarned) {
                         captureSilentWarned = true
                         captureError = "จับเสียงอยู่แต่ไม่ได้ยินอะไรเลย 6 วินาที — เปิดเพลงในแอปต้นทางก่อน และบางแอป (เช่น Netflix, บางแอปสตรีมมิ่ง) ห้ามจับเสียงตามนโยบาย ลองกับเครื่องเล่น/เบราว์เซอร์/YouTube แทน"
-                        DiagLog.log("CAPTURE", "silent for 6s (level ${captureLevelDb} dB)")
+                        DiagLog.log("CAPTURE", "silent for 6s: ${appCapture.captureStats()}")
                     }
                     delay(16)
                 }
@@ -625,7 +625,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                                 onTrimChange = { dsp = dsp.copy(manualTrimDb = it) },
                                                 onStart = { doStartCapture() },
                                                 onStop = {
-                                                    DiagLog.log("CAPTURE", "stopped by user")
+                                                    DiagLog.log("CAPTURE", "stopped by user: ${appCapture.captureStats()}")
                                                     appCapture.stop()
                                                     captureActive = false
                                                     isPlaying = false
