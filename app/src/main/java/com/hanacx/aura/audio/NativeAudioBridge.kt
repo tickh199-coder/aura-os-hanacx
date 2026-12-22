@@ -482,6 +482,7 @@ class AuraAppCaptureSession {
     private var job: Job? = null
 
     @Volatile var inputLevelDb: Float = -60f
+        private set
     @Volatile private var capReads = 0L
     @Volatile private var capPeakEver = 0f
     @Volatile private var capT0 = 0L
@@ -491,7 +492,6 @@ class AuraAppCaptureSession {
         val pk = if (capPeakEver > 1e-5f) "%.1f".format(20f * log10(capPeakEver)) else "-inf"
         return "reads=$capReads peakEver=${pk}dBFS firstAudio=${if (capFirstAudioMs < 0) "never" else "${capFirstAudioMs}ms"}"
     }
-        private set
     @Volatile var activeSampleRate: Int = 48000
         private set
 
