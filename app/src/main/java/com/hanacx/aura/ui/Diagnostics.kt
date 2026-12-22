@@ -285,6 +285,9 @@ private fun runChecks(ctx: Context, d: DiagInput): List<DiagCheck> {
     if (!c.limiterOn) add(1, "Limiter ปิด", "เสี่ยงแตกเมื่อยกเสียงเยอะ")
     if (c.bassDb > 9f || c.trebleDb > 9f || c.clarityDb > 7f) add(1, "ยกเสียงแรงมาก", "Bass ${f1(c.bassDb)} / Treble ${f1(c.trebleDb)} / Clarity ${f1(c.clarityDb)} dB")
     if (c.roomMixPct > 85f) add(1, "Room Mix สูง", "${c.roomMixPct.roundToInt()}% — เสียงจะก้อง/คล้ายดีเลย์")
+    else if (c.roomMixPct > 35f && (c.earlyRefPct > 50f || c.lateRefPct > 50f || c.roomSizePct > 115f))
+        add(1, "รีเวิร์บแรง (สาเหตุเสียงก้อง)", "Room Mix ${c.roomMixPct.roundToInt()}% • Early ${c.earlyRefPct.roundToInt()}% • Late ${c.lateRefPct.roundToInt()}% • Size ${c.roomSizePct.roundToInt()}% — ลด Room Mix ให้ต่ำกว่า 25% จะหายก้องทันที")
+    if (c.crossfeedOn && c.crossfeedLevelDb > 9f) add(1, "Crossfeed แรง", "${f1(c.crossfeedLevelDb)} dB — ภาพเสียงจะแคบ/ทึบ ปกติใช้ 3–6 dB")
     if (c.widthPct > 160f) add(1, "Stereo Width กว้างมาก", "${c.widthPct.roundToInt()}% — เสียงกลางอาจหายเมื่อฟังลำโพงเดียว")
 
     // --- capture ---
@@ -292,6 +295,8 @@ private fun runChecks(ctx: Context, d: DiagInput): List<DiagCheck> {
         if (d.captureLevelDb < -55f) add(1, "จับเสียงแอป: ระดับเงียบ", "อินพุต ${f1(d.captureLevelDb)} dBFS — แอปต้นทางอาจบล็อกการจับเสียง หรือยังไม่ได้เล่น")
         else add(0, "จับเสียงแอป", "${d.captureMode} • อินพุต ${f1(d.captureLevelDb)} dBFS")
         if (r.bufferedMs > 60) add(1, "บัฟเฟอร์จับเสียงโต", "${r.bufferedMs} ms — มีแนวโน้มได้ยินเป็นเอคโค่")
+        if (r.routeKind.contains("BT", ignoreCase = true) || r.routeKind.contains("A2DP", ignoreCase = true) || r.routeName.contains("BT", ignoreCase = true))
+            add(1, "จับเสียงผ่านบลูทูธ", "แอปต้นทางกับสำเนาที่ผ่าน DSP ออกลำโพงบลูทูธตัวเดียวกัน จะเหลื่อมกันตามบัฟเฟอร์ (ได้ยินเป็นเอคโค่) — ใช้ System Effect Mode หรือหูฟังสาย/DAC จะไม่เหลื่อม")
     }
 
     // --- UI smoothness (from the last measurement) ---
