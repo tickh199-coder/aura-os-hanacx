@@ -44,6 +44,7 @@ extern "C" {
         DynEqBandCfg dyn_bands[4];
         StemCfg stems[4];
         float stem_lo_hz, stem_hi_hz;
+        float dither_mode;
     };
 
     void* hanacx_create(uint32_t sample_rate);
@@ -63,4 +64,4 @@ extern "C" {
 static_assert(sizeof(PeqBandCfg) == 20, "PeqBandCfg layout mismatch with Rust");
 static_assert(sizeof(DynEqBandCfg) == 32, "DynEqBandCfg layout mismatch with Rust");
 static_assert(sizeof(StemCfg) == 12, "StemCfg layout mismatch with Rust");
-static_assert(sizeof(HanacxDspParams) == 1072, "HanacxDspParams layout mismatch with Rust/Kotlin");
+static_assert(sizeof(HanacxDspParams) == 1076, "HanacxDspParams layout mismatch with Rust/Kotlin");

@@ -897,6 +897,12 @@ private fun DynamicsFullRackSection(
             ToggleTile("Adaptive Rel", dsp.limAdaptive, tokens, Modifier.weight(1f)) { onUpdateDsp(dsp.copy(limAdaptive = !dsp.limAdaptive)) }
             ToggleTile("Loud Match", dsp.loudnessMatchOn, tokens, Modifier.weight(1f)) { onUpdateDsp(dsp.copy(loudnessMatchOn = !dsp.loudnessMatchOn)) }
         }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ToggleTile("Dither Off", dsp.ditherMode == 0, tokens, Modifier.weight(1f)) { onUpdateDsp(dsp.copy(ditherMode = 0)) }
+            ToggleTile("Dither 16-bit", dsp.ditherMode == 1, tokens, Modifier.weight(1f)) { onUpdateDsp(dsp.copy(ditherMode = 1)) }
+            ToggleTile("Dither 24-bit", dsp.ditherMode == 2, tokens, Modifier.weight(1f)) { onUpdateDsp(dsp.copy(ditherMode = 2)) }
+        }
+        Text("TPDF dither ท้ายสาย: ลดความเพี้ยนของเสียงเบามากตอนระบบตัดเป็น 16/24 บิต (เช่นบลูทูธ) ปิดตัวเองเมื่อเงียบสนิท", color = tokens.textMuted, fontSize = 10.sp)
         DspSliderRow("Limiter Ceiling", dsp.limiterCeilDb, -6f, -0.1f, " dBTP", tokens) { onUpdateDsp(dsp.copy(limiterCeilDb = it)) }
         DspSliderRow("Release Time", dsp.advReleaseMs, 20f, 400f, " ms", tokens) { onUpdateDsp(dsp.copy(advReleaseMs = it)) }
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(tokens.elevated).padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

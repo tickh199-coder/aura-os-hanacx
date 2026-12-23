@@ -208,7 +208,7 @@ object AuraPresetStorage {
                 })
             }
         })
-        put("stemLoHz", d.stemLoHz.toDouble()); put("stemHiHz", d.stemHiHz.toDouble())
+        put("ditherMode", d.ditherMode); put("stemLoHz", d.stemLoHz.toDouble()); put("stemHiHz", d.stemHiHz.toDouble())
         put("stems", JSONArray().apply {
             d.stems.forEach { st ->
                 put(JSONObject().apply {
@@ -339,6 +339,7 @@ object AuraPresetStorage {
             peqBands = peq,
             dynBands = dyn,
             stems = stems,
+            ditherMode = o.optInt("ditherMode", def.ditherMode).coerceIn(0, 2),
             stemLoHz = o.optDouble("stemLoHz", def.stemLoHz.toDouble()).toFloat(),
             stemHiHz = o.optDouble("stemHiHz", def.stemHiHz.toDouble()).toFloat()
         )

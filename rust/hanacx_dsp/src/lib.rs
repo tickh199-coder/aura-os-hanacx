@@ -108,6 +108,8 @@ pub struct HanacxDspParams {
     pub stems: [StemCfg; 4],
     pub stem_lo_hz: f32,
     pub stem_hi_hz: f32,
+    /// 0 = off, 1 = TPDF dither at 16-bit LSB, 2 = TPDF dither at 24-bit LSB
+    pub dither_mode: f32,
 }
 
 impl Default for HanacxDspParams {
@@ -115,6 +117,7 @@ impl Default for HanacxDspParams {
         let mut p: Self = unsafe { std::mem::zeroed() };
         p.auto_preamp_on = 1;
         p.stem_lo_hz = 220.0;
+        p.dither_mode = 1.0;
         p.stem_hi_hz = 4000.0;
         p.bass_freq = 85.0;
         p.deesser_on = 1;
@@ -396,6 +399,8 @@ impl HallFdn {
 }
 
 pub struct HanacxEngine {
+    dither_rng: u32,
+    dither_hold: u32,
     fs: f64,
     params: HanacxDspParams,
     auto_preamp_db: f64,
@@ -488,6 +493,7 @@ impl HanacxEngine {
             spec_bp: [Biquad64::default(); SPEC_BANDS], spec_env: [0.0; SPEC_BANDS],
             pre_bp: [Biquad64::default(); PRE_BANDS], pre_env: [0.0; PRE_BANDS],
             spec_fc: [0.0; SPEC_BANDS], spec_ca: [0.0; SPEC_BANDS], spec_cr: [0.0; SPEC_BANDS],
+            dither_rng: 0x9E37_79B9, dither_hold: 0,
             fault_bypass: false, ir: None, ir_on: false, ir_mix: 1.0, ir_wet_gain: 1.0,
         };
 
@@ -654,6 +660,7 @@ impl HanacxEngine {
         let p = self.params;
         let fs = self.fs;
         let bypassed = p.bypass != 0 || self.fault_bypass;
+        let dither_lsb: f32 = match p.dither_mode as u32 { 1 => 1.0 / 32768.0, 2 => 1.0 / 8388608.0, _ => 0.0 };
 
         // Impulse-response convolver (room / headphone / speaker correction) runs first, ahead of the nonlinear
         // stages, so the limiter still protects the final output. Inactive = bit-transparent, no latency.
@@ -994,8 +1001,26 @@ impl HanacxEngine {
             let final_l = if bypassed { b_out_l as f64 } else { dsp_l } * mon_lin;
             let final_r = if bypassed { b_out_r as f64 } else { dsp_r } * mon_lin;
 
-            buf[i * 2] = final_l as f32;
-            buf[i * 2 + 1] = final_r as f32;
+            let mut out_l = final_l as f32;
+            let mut out_r = final_r as f32;
+            if dither_lsb > 0.0 && !bypassed {
+                // TPDF dither (two uniform draws) decorrelates the quantiser of whatever 16/24-bit stage sits after us.
+                // Held on for 0.5 s after the last audible sample so digital silence stays digitally silent.
+                if out_l.abs().max(out_r.abs()) > 1e-5 { self.dither_hold = (fs * 0.5) as u32; }
+                if self.dither_hold > 0 {
+                    self.dither_hold -= 1;
+                    let mut x = self.dither_rng;
+                    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                    let mut y = x; y ^= y << 13; y ^= y >> 17; y ^= y << 5;
+                    let mut z = y; z ^= z << 13; z ^= z >> 17; z ^= z << 5;
+                    self.dither_rng = z;
+                    let u = |v: u32| (v as f32) * (1.0 / 4294967296.0) - 0.5;
+                    out_l = (out_l + (u(x) + u(y)) * dither_lsb).clamp(-1.0, 1.0);
+                    out_r = (out_r + (u(y.rotate_left(11) ^ z) + u(z)) * dither_lsb).clamp(-1.0, 1.0);
+                }
+            }
+            buf[i * 2] = out_l;
+            buf[i * 2 + 1] = out_r;
             let tp_samp = self.la_pk[wi].min(ceil) * (mon_lin as f32);
             if tp_samp > max_post_tp { max_post_tp = tp_samp; }
             if scope_wr < 16 && (i % scope_step == 0) {
@@ -1399,7 +1424,7 @@ mod tests {
 
     #[test]
     fn params_layout_matches_cpp_header() {
-        assert_eq!(std::mem::size_of::<HanacxDspParams>(), 1072);
+        assert_eq!(std::mem::size_of::<HanacxDspParams>(), 1076);
     }
 
     #[test]
@@ -1420,5 +1445,27 @@ mod tests {
         assert!(fc > 700.0 && fc < 1400.0, "pre peak at {} Hz", fc);
         let post = tel[48 + 2 * best + 1]; let pre = tel[160 + best];
         assert!((post - pre).abs() * 78.0 < 4.0, "flat delta {} dB", (post - pre) * 78.0);
+    }
+
+    #[test]
+    fn dither_is_quiet_and_silence_stays_silent() {
+        let mut e = HanacxEngine::new(48000);
+        let mut p = HanacxDspParams::default();
+        p.dither_mode = 1.0;
+        e.update_params(&p);
+        let mut tel = [0.0f32; TELEMETRY_LEN];
+        // digital silence in -> exact silence out
+        let mut buf = vec![0.0f32; 2 * 4800];
+        e.process_block(&mut buf, 4800, &mut tel);
+        assert!(buf.iter().all(|v| *v == 0.0), "dither must not hiss on digital silence");
+        // quiet tone in -> noise floor no louder than ~ -90 dBFS vs the same tone with dither off
+        let tone = |n: usize| (0..n).flat_map(|i| { let v = 0.1 * (i as f32 * 0.05).sin(); [v, v] }).collect::<Vec<f32>>();
+        let mut on = tone(9600); e.process_block(&mut on, 9600, &mut tel);
+        p.dither_mode = 0.0; e.update_params(&p);
+        let mut off = tone(9600); e.process_block(&mut off, 9600, &mut tel);
+        let mut err = 0.0f64;
+        for i in 4800..9600 { let d = (on[i * 2] - off[i * 2]) as f64; err += d * d; }
+        let rms_db = 10.0 * (err / 4800.0 + 1e-20).log10();
+        assert!(rms_db < -85.0, "dither too loud: {rms_db} dB");
     }
 }

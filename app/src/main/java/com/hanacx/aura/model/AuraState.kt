@@ -288,6 +288,8 @@ data class DspConfig(
         DynEqBand(fc = 3500f, modeBelow = false, rangeDb = -4f, threshDb = -20f),
         DynEqBand(fc = 9000f, modeBelow = false, rangeDb = -4f, threshDb = -24f)
     ),
+    /** Output dither: 0 off, 1 TPDF @16-bit, 2 TPDF @24-bit. */
+    val ditherMode: Int = 1,
     val stemLoHz: Float = 220f,
     val stemHiHz: Float = 4000f,
     val stems: List<StemChannel> = listOf(
@@ -295,7 +297,7 @@ data class DspConfig(
     )
 ) {
     fun toNativeVector(): FloatArray {
-        val out = FloatArray(62 + 32 * 5 + 4 * 8 + 4 * 3 + 2) // 268 floats exact
+        val out = FloatArray(62 + 32 * 5 + 4 * 8 + 4 * 3 + 3) // 269 floats exact
         var k = 0
         fun put(v: Float) { out[k++] = v }
         fun putB(b: Boolean) { out[k++] = if (b) 1f else 0f }
@@ -333,6 +335,7 @@ data class DspConfig(
             put(s.gainDb); putB(s.mute); putB(s.solo)
         }
         put(stemLoHz); put(stemHiHz)
+        put(ditherMode.toFloat())
         return out
     }
 }
