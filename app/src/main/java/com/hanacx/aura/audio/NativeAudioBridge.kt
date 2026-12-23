@@ -2,6 +2,7 @@ package com.hanacx.aura.audio
 
 import android.annotation.SuppressLint
 import android.content.Context
+import com.hanacx.aura.ui.DiagLog
 import android.media.*
 import android.media.projection.MediaProjection
 import android.net.Uri
@@ -212,6 +213,7 @@ class AuraTrackStreamer(private val context: Context) {
             NativeAudioBridge.clearDeck(deck)
             var attempt = 0
             while (isActive) {
+                val runStart = System.currentTimeMillis()
                 val finished = decodeOnce(deck, crossfadeMs, configureSource)
                 if (!isActive) return@launch
                 if (finished) {
@@ -225,9 +227,24 @@ class AuraTrackStreamer(private val context: Context) {
                     }
                     if (retries == 0) { withContext(Dispatchers.Main) { onEnded() }; return@launch }
                 }
-                // Live streams: reconnect after a drop instead of going silent.
-                if (retries == 0 || attempt++ >= retries) return@launch
-                delay(1500)
+                // Live streams: reconnect after a drop instead of going silent. Exponential back-off with jitter, waits for the
+                // network to come back, resets once a connection has held for a while, and gives up only after ~30 quick failures.
+                if (retries == 0) return@launch
+                if (System.currentTimeMillis() - runStart > 20_000L) attempt = 0
+                attempt++
+                if (attempt > 30) { DiagLog.log("NET", "stream gave up after $attempt quick failures"); return@launch }
+                if (!NetWatch.online) {
+                    DiagLog.log("NET", "offline (${NetWatch.kind}) — waiting for the network")
+                    val waited = NetWatch.awaitOnline()
+                    if (!isActive) return@launch
+                    DiagLog.log("NET", "network back (${NetWatch.kind}) after ${waited / 1000}s — reconnecting")
+                    attempt = 1
+                }
+                val back = minOf(15_000L, 1000L shl minOf(attempt - 1, 4)) + (Math.random() * 600).toLong()
+                DiagLog.log("NET", "stream dropped — reconnect #$attempt in ${back} ms (${NetWatch.kind})")
+                val epochBefore = NetWatch.epoch
+                var waitedMs = 0L
+                while (isActive && waitedMs < back && NetWatch.epoch == epochBefore) { delay(200); waitedMs += 200 }   // a network switch retries at once
             }
         }
     }

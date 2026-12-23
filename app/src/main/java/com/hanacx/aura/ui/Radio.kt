@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hanacx.aura.model.AuraThemeTokens
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -74,10 +75,29 @@ private suspend fun search(country: String, tag: String, query: String): List<We
         if (tag.isNotEmpty()) append("&tag=${enc(tag)}")
         if (query.isNotBlank()) append("&name=${enc(query.trim())}")
     }
-    listOf("all", "de1", "nl1", "at1").firstNotNullOfOrNull { host ->
-        runCatching { parse(String(download("https://$host.api.radio-browser.info/json/stations/search?$q", 2_000_000))) }.getOrNull()
+    // Ask every mirror at once and take the first useful answer (the slowest/dead host no longer sets the wait time);
+    // remember good answers so the list still opens when the network is down.
+    val key = "$country|$tag|${query.trim().lowercase()}"
+    val live: List<WebStation>? = kotlinx.coroutines.coroutineScope {
+        val results = kotlinx.coroutines.channels.Channel<List<WebStation>?>(4)
+        val hosts = listOf("all", "de1", "de2", "nl1", "at1", "fi1")
+        val jobs = hosts.map { host ->
+            launch {
+                results.trySend(runCatching { parse(String(download("https://$host.api.radio-browser.info/json/stations/search?$q", 2_000_000))) }.getOrNull())
+            }
+        }
+        var found: List<WebStation>? = null
+        repeat(hosts.size) {
+            if (found == null) { val r = results.receive(); if (!r.isNullOrEmpty()) found = r }
+        }
+        jobs.forEach { it.cancel() }
+        found
     }
+    if (live != null) { synchronized(searchCache) { searchCache[key] = live }; live }
+    else synchronized(searchCache) { searchCache[key] }
 }
+
+private val searchCache = LruCache<String, List<WebStation>>(24)
 
 private val logos = LruCache<String, ImageBitmap>(80)
 private val logoMiss = HashSet<String>()

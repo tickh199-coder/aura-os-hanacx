@@ -94,7 +94,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
     remember { AuraPresets.load(ctx); AuraImages.load(ctx) }
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val streamer = remember { AuraTrackStreamer(ctx) }
+    val streamer = remember { com.hanacx.aura.audio.NetWatch.start(ctx); AuraTrackStreamer(ctx) }
     val appCapture = remember { AuraAppCaptureSession() }
 
     DisposableEffect(Unit) {
