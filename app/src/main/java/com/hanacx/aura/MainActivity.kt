@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
         val hwSr = am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
         I18n.init(applicationContext)
         DiagLog.install(applicationContext)
+        HiResDirect.init(applicationContext)
         DiagLog.log("APP", "onCreate (rotation-safe config) SDK ${android.os.Build.VERSION.SDK_INT}")
         NativeAudioBridge.startEngine(hwSr)
         ImpulseResponseStore.scope.launch { ImpulseResponseStore.init(applicationContext) }
@@ -204,8 +205,9 @@ fun AuraRootApp(hwSr: Int = 48000) {
             // App-audio capture: the source app keeps playing its own copy, and our delayed copy comb-filters against it,
             // which thins the low end. Compensate automatically with a bass lift (kept on top of the user's own setting, capped at +12 dB).
             val captureComp = captureActive && captureMode == ExternalCaptureMode.APP_AUDIO
-            val effectiveDsp = remember(dsp, abHolding, abLoudnessMatch, abLockedDeltaDb, captureComp) {
-                if (!abHolding) {
+            val directOn by HiResDirect.enabled
+            val effectiveDsp = remember(dsp, abHolding, abLoudnessMatch, abLockedDeltaDb, captureComp, directOn) {
+                val base = if (!abHolding) {
                     if (captureComp) dsp.copy(bassDb = (dsp.bassDb + 8f).coerceAtMost(12f).coerceAtLeast(dsp.bassDb))
                     else dsp
                 }
@@ -213,6 +215,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                     bypass = true,
                     monitorGainDb = if (abLoudnessMatch) (dsp.monitorGainDb + abLockedDeltaDb).coerceIn(-12f, 6f) else dsp.monitorGainDb
                 )
+                if (directOn) base.copy(bypass = true) else base   // Hi-Res Direct: nothing between the decoder and the DAC
             }
             LaunchedEffect(effectiveDsp) {
                 NativeAudioBridge.updateDspVector(effectiveDsp.toNativeVector())
@@ -498,7 +501,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                 AuraTab.SETTINGS -> "SETTINGS // HANAC-X CONFIG"
                             },
                             audioOn = isPlaying && (activeIdx >= 0 || activeRadio != null || captureActive),
-                            bypass = dsp.bypass || abHolding,
+                            bypass = dsp.bypass || abHolding || directOn,
                             faultBypass = telemetry.faultBypass,
                             onToggleAudio = {
                                 if (activeIdx >= 0 || activeRadio != null) { isPlaying = !isPlaying; streamer.isPaused = !isPlaying }
@@ -1245,6 +1248,9 @@ fun SettingsScreen(
 
             when (subPage) {
                 SettingsSubPage.AUDIO -> {
+                item {
+                    HiResDirectCard(tokens, panelAlpha)
+                }
                 item {
                     SystemEffectCard(tokens, panelAlpha, onSystemEffect)
                 }

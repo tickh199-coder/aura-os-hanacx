@@ -281,6 +281,7 @@ private fun runChecks(ctx: Context, d: DiagInput): List<DiagCheck> {
 
     // --- DSP settings that commonly cause "weird sound" ---
     val c = d.dsp
+    if (com.hanacx.aura.audio.HiResDirect.enabled.value) add(0, "Hi-Res Direct", com.hanacx.aura.audio.HiResDirect.status.value.replace('\n', ' · '))
     if (c.bypass) add(1, "DSP Bypass", "ปิดการประมวลผลอยู่ — ปรับแต่งใดๆ จะไม่มีผล")
     if (!c.limiterOn) add(1, "Limiter ปิด", "เสี่ยงแตกเมื่อยกเสียงเยอะ")
     if (c.bassDb > 9f || c.trebleDb > 9f || c.clarityDb > 7f) add(1, "ยกเสียงแรงมาก", "Bass ${f1(c.bassDb)} / Treble ${f1(c.trebleDb)} / Clarity ${f1(c.clarityDb)} dB")

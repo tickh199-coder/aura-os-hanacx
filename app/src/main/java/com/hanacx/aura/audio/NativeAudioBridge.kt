@@ -25,6 +25,10 @@ object NativeAudioBridge {
     init { System.loadLibrary("aura_audio") }
 
     external fun startEngine(sampleRate: Int): Int
+    /** [format]: 0 float, 1 int16, 2 int24 (packed), 3 int32. Falls back to float if the device refuses it. */
+    external fun startEngineEx(sampleRate: Int, format: Int): Int
+    /** The format the hardware stream really opened with (same codes as [startEngineEx]). */
+    external fun outputFormat(): Int
     external fun stopEngine()
     /** Pushes frames [frameOffset, frameOffset + frameCount) of interleaved stereo [samples]; returns frames accepted (<= 4096 per call). */
     external fun pushPcmDeck(deck: Int, samples: FloatArray, frameOffset: Int, frameCount: Int, sourceSampleRate: Int): Int
@@ -287,6 +291,7 @@ class AuraTrackStreamer(private val context: Context) {
             codec.configure(fmt, null, null, 0)
             codec.start()
 
+            HiResDirect.onSourceRate(sr)
             NativeAudioBridge.setActiveDeck(deck, crossfadeMs)
             val info = MediaCodec.BufferInfo()
             var inputDone = false
@@ -332,6 +337,7 @@ class AuraTrackStreamer(private val context: Context) {
                         enc = if (of.containsKey(MediaFormat.KEY_PCM_ENCODING)) of.getInteger(MediaFormat.KEY_PCM_ENCODING)
                               else AudioFormat.ENCODING_PCM_16BIT
                         sourceInfo = "$mime · $sr Hz · ${ch}ch · ${encName(enc)}"
+                        HiResDirect.onSourceRate(sr)
                     }
                     outIdx >= 0 -> {
                         val outBuf = codec.getOutputBuffer(outIdx)!!

@@ -73,6 +73,9 @@ class AuraNativeAudio final : public oboe::AudioStreamDataCallback, public oboe:
     uint32_t last_deck_{0};                       // audio thread only
 
     std::array<float, kChunk * 2> scratch_{};
+    std::array<float, kChunk * 2> conv_{};        // float render target when the hardware stream is an integer format
+    std::atomic<int32_t> out_fmt_req_{0};         // 0 float, 1 int16, 2 int24 (packed), 3 int32
+    std::atomic<int32_t> out_fmt_act_{0};
 
     SeqLockSlot<HanacxDspParams> params_;
     uint64_t applied_params_{0};                  // audio thread only
@@ -119,16 +122,27 @@ public:
     AuraNativeAudio(const AuraNativeAudio&) = delete("Singleton hardware audio engine");
     AuraNativeAudio& operator=(const AuraNativeAudio&) = delete("Singleton hardware audio engine");
 
-    std::expected<uint32_t, oboe::Result> start(uint32_t preferred_sr) {
+    // fmt: 0 float (default), 1 int16, 2 int24, 3 int32. Integer formats are what a bit-perfect USB mixer expects;
+    // when the device refuses one the engine falls back to float so playback never fails because of it.
+    std::expected<uint32_t, oboe::Result> start(uint32_t preferred_sr, int32_t fmt = 0) {
         std::lock_guard<std::mutex> lock(life_mutex_);
         stopLocked();
+        out_fmt_req_.store(fmt, std::memory_order_release);
 
-        auto tryOpen = [&](oboe::SharingMode sharing, int32_t sr) -> oboe::Result {
+        auto toOboe = [](int32_t f) {
+            switch (f) {
+                case 1: return oboe::AudioFormat::I16;
+                case 2: return oboe::AudioFormat::I24;
+                case 3: return oboe::AudioFormat::I32;
+                default: return oboe::AudioFormat::Float;
+            }
+        };
+        auto tryOpen = [&](oboe::SharingMode sharing, int32_t sr, int32_t f) -> oboe::Result {
             oboe::AudioStreamBuilder b;
             b.setDirection(oboe::Direction::Output)
              ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
              ->setSharingMode(sharing)
-             ->setFormat(oboe::AudioFormat::Float)
+             ->setFormat(toOboe(f))
              ->setChannelCount(oboe::ChannelCount::Stereo)
              ->setUsage(oboe::Usage::Media)
              ->setContentType(oboe::ContentType::Music)
@@ -139,10 +153,24 @@ public:
         };
 
         const auto sr = static_cast<int32_t>(preferred_sr);
-        auto res = tryOpen(oboe::SharingMode::Exclusive, sr);
-        if (res != oboe::Result::OK) res = tryOpen(oboe::SharingMode::Shared, sr);
-        if (res != oboe::Result::OK) res = tryOpen(oboe::SharingMode::Shared, 0);   // let the device pick its native rate
+        auto res = tryOpen(oboe::SharingMode::Exclusive, sr, fmt);
+        if (res != oboe::Result::OK) res = tryOpen(oboe::SharingMode::Shared, sr, fmt);
+        if (res != oboe::Result::OK && fmt != 0) {
+            res = tryOpen(oboe::SharingMode::Exclusive, sr, 0);
+            if (res != oboe::Result::OK) res = tryOpen(oboe::SharingMode::Shared, sr, 0);
+        }
+        if (res != oboe::Result::OK) res = tryOpen(oboe::SharingMode::Shared, 0, 0);   // let the device pick its native rate
         if (res != oboe::Result::OK) return std::unexpected(res);
+        {
+            int32_t act = 0;
+            switch (stream_->getFormat()) {
+                case oboe::AudioFormat::I16: act = 1; break;
+                case oboe::AudioFormat::I24: act = 2; break;
+                case oboe::AudioFormat::I32: act = 3; break;
+                default: act = 0; break;
+            }
+            out_fmt_act_.store(act, std::memory_order_release);
+        }
 
         const auto hw = static_cast<uint32_t>(stream_->getSampleRate());
         hw_sr_.store(hw, std::memory_order_release);
@@ -255,6 +283,8 @@ public:
         return t;
     }
 
+    int32_t outputFormat() const noexcept { return out_fmt_act_.load(std::memory_order_acquire); }
+
     std::array<float, kInfoLen> readEngineInfo() const noexcept {
         return {
             static_cast<float>(hw_sr_.load(std::memory_order_acquire)),
@@ -276,13 +306,42 @@ public:
         if ((cb_count_++ & 31u) == 0u) {              // cheap enough here; keeps the UI thread off the stream object
             if (auto xr = stream->getXRunCount()) xruns_.store(xr.value(), std::memory_order_relaxed);
         }
-        auto* out = static_cast<float*>(audioData);
         auto remaining = static_cast<size_t>(std::max<int32_t>(0, numFrames));
-        // Never leave part of the hardware buffer unwritten: stale memory is audible as noise.
+        const int32_t fmt = out_fmt_act_.load(std::memory_order_relaxed);
+        if (fmt == 0) {
+            auto* out = static_cast<float*>(audioData);
+            // Never leave part of the hardware buffer unwritten: stale memory is audible as noise.
+            while (remaining > 0) {
+                const size_t n = std::min(remaining, kChunk);
+                renderChunk(out, n);
+                out += n * 2;
+                remaining -= n;
+            }
+            return oboe::DataCallbackResult::Continue;
+        }
+        // Integer hardware format: render in float, then round (no dither: this is the direct path) and clamp.
+        auto* bytes = static_cast<uint8_t*>(audioData);
         while (remaining > 0) {
             const size_t n = std::min(remaining, kChunk);
-            renderChunk(out, n);
-            out += n * 2;
+            renderChunk(conv_.data(), n);
+            const size_t cnt = n * 2;
+            if (fmt == 1) {
+                auto* o = reinterpret_cast<int16_t*>(bytes);
+                for (size_t i = 0; i < cnt; ++i) o[i] = static_cast<int16_t>(std::lrintf(std::clamp(conv_[i], -1.0f, 1.0f) * 32767.0f));
+                bytes += cnt * 2;
+            } else if (fmt == 2) {
+                for (size_t i = 0; i < cnt; ++i) {
+                    const int32_t v = static_cast<int32_t>(std::lrint(std::clamp(static_cast<double>(conv_[i]), -1.0, 1.0) * 8388607.0));
+                    bytes[0] = static_cast<uint8_t>(v & 0xFF);
+                    bytes[1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+                    bytes[2] = static_cast<uint8_t>((v >> 16) & 0xFF);
+                    bytes += 3;
+                }
+            } else {
+                auto* o = reinterpret_cast<int32_t*>(bytes);
+                for (size_t i = 0; i < cnt; ++i) o[i] = static_cast<int32_t>(std::lrint(std::clamp(static_cast<double>(conv_[i]), -1.0, 1.0) * 2147483647.0));
+                bytes += cnt * 4;
+            }
             remaining -= n;
         }
         return oboe::DataCallbackResult::Continue;
@@ -290,7 +349,7 @@ public:
 
     void onErrorAfterClose(oboe::AudioStream*, oboe::Result error) override {
         // Route change (headphones unplugged, BT switch): reopen on the new device.
-        if (error == oboe::Result::ErrorDisconnected) (void)start(hw_sr_.load(std::memory_order_acquire));
+        if (error == oboe::Result::ErrorDisconnected) (void)start(hw_sr_.load(std::memory_order_acquire), out_fmt_req_.load(std::memory_order_acquire));
     }
 
 private:
@@ -455,6 +514,16 @@ extern "C" {
 JNIEXPORT jint JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_startEngine(JNIEnv*, jobject, jint sr) {
     auto r = g_audio.start(static_cast<uint32_t>(sr));
     return r ? static_cast<jint>(*r) : -1;
+}
+
+JNIEXPORT jint JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_startEngineEx(JNIEnv*, jobject, jint sr, jint fmt) {
+    auto r = g_audio.start(static_cast<uint32_t>(sr), static_cast<int32_t>(fmt));
+    return r ? static_cast<jint>(*r) : -1;
+}
+
+// 0 float, 1 int16, 2 int24, 3 int32: the format the hardware stream really opened with.
+JNIEXPORT jint JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_outputFormat(JNIEnv*, jobject) {
+    return static_cast<jint>(g_audio.outputFormat());
 }
 
 JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_stopEngine(JNIEnv*, jobject) {
