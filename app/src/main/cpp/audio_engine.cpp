@@ -93,6 +93,7 @@ class AuraNativeAudio final : public oboe::AudioStreamDataCallback, public oboe:
     std::atomic<bool> capture_mode_{false};
     // Live-capture jitter buffer target. Low on purpose: the source app keeps playing on its own, so every ms here is audible as echo.
     std::atomic<uint32_t> capture_target_ms_{24};
+    std::atomic<uint32_t> cap_min_ms_{24}, cap_max_ms_{90};
     std::atomic<bool> paused_{false};
     float pause_gain_{1.0f};                      // audio thread only
     uint32_t ramp_in_pos_{0}, ramp_in_len_{0};    // audio thread only: click-free start of new material
@@ -201,12 +202,23 @@ public:
     }
 
     void setCaptureMode(bool enabled) noexcept {
-        if (enabled) capture_target_ms_.store(24, std::memory_order_relaxed);
+        if (enabled) capture_target_ms_.store(cap_min_ms_.load(std::memory_order_relaxed), std::memory_order_relaxed);
         capture_mode_.store(enabled, std::memory_order_release);
     }
     void setPaused(bool p) noexcept { paused_.store(p, std::memory_order_release); }
 
     void updateParams(const HanacxDspParams& p) noexcept { params_.write(p); }
+
+    // 0 = balanced (24..90 ms), 1 = low latency (16..48 ms, less echo vs. the source app, may glitch on a busy phone),
+    // 2 = stable (40..140 ms).
+    void setCaptureLatencyMode(int m) noexcept {
+        const uint32_t lo = m == 1 ? 16u : m == 2 ? 40u : 24u;
+        const uint32_t hi = m == 1 ? 48u : m == 2 ? 140u : 90u;
+        cap_min_ms_.store(lo, std::memory_order_relaxed);
+        cap_max_ms_.store(hi, std::memory_order_relaxed);
+        const uint32_t cur = capture_target_ms_.load(std::memory_order_relaxed);
+        if (cur < lo || cur > hi) capture_target_ms_.store(std::clamp(cur, lo, hi), std::memory_order_relaxed);
+    }
 
     void rearm() noexcept { if (rust_dsp_) hanacx_rearm(rust_dsp_); }
 
@@ -307,13 +319,15 @@ private:
             if (under > 0) {
                 // Starved: grow the jitter buffer a little (24 -> 90 ms max) so the glitch does not repeat.
                 cap_calm_frames_ = 0;
-                if (cur < 90) capture_target_ms_.store(cur + 6, std::memory_order_relaxed);
-            } else if (cur > 24) {
+                const uint32_t hiMs = cap_max_ms_.load(std::memory_order_relaxed);
+                if (cur < hiMs) capture_target_ms_.store(std::min(cur + 6, hiMs), std::memory_order_relaxed);
+            } else if (cur > cap_min_ms_.load(std::memory_order_relaxed)) {
                 // Stable for ~2 s: give the latency back (3 ms per step) so the echo against the source app shrinks again.
                 cap_calm_frames_ += frames;
                 if (cap_calm_frames_ >= static_cast<uint64_t>(hw) * 2) {
                     cap_calm_frames_ = 0;
-                    capture_target_ms_.store(cur > 27 ? cur - 3 : 24, std::memory_order_relaxed);
+                    const uint32_t loMs = cap_min_ms_.load(std::memory_order_relaxed);
+                    capture_target_ms_.store(cur > loMs + 3 ? cur - 3 : loMs, std::memory_order_relaxed);
                 }
             }
         }
@@ -526,7 +540,7 @@ JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_setIrParams(
 }
 
 JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_updateDspVector(JNIEnv* env, jobject, jfloatArray vec) {
-    constexpr jsize kVec = 269;
+    constexpr jsize kVec = 273;
     if (!vec || env->GetArrayLength(vec) < kVec) return;
     float v[kVec];
     env->GetFloatArrayRegion(vec, 0, kVec, v);
@@ -630,6 +644,10 @@ JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_updateDspVec
     p.stem_lo_hz = v[k++];
     p.stem_hi_hz = v[k++];
     p.dither_mode = v[k++];
+    p.reso_on = v[k++];
+    p.reso_depth_db = v[k++];
+    p.reso_thr_db = v[k++];
+    g_audio.setCaptureLatencyMode(static_cast<int>(v[k++] + 0.5f));
     g_audio.updateParams(p);
 }
 }

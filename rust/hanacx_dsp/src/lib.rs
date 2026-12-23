@@ -6,6 +6,9 @@ pub const TELEMETRY_LEN: usize = 192;
 pub const SPEC_BANDS: usize = 64;
 /// Pre-DSP spectrum = every second analyser band (index 2k+1), reported in telemetry[160..192].
 pub const PRE_BANDS: usize = 32;
+/// Resonance suppressor bands: pre-spectrum bands RESO_FIRST .. RESO_FIRST+RESO_N (about 150 Hz .. 12 kHz).
+const RESO_FIRST: usize = 8;
+const RESO_N: usize = 22;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -110,6 +113,10 @@ pub struct HanacxDspParams {
     pub stem_hi_hz: f32,
     /// 0 = off, 1 = TPDF dither at 16-bit LSB, 2 = TPDF dither at 24-bit LSB
     pub dither_mode: f32,
+    /// Resonance suppressor (Soothe-style dynamic notches): on flag, max cut depth in dB, trigger threshold in dB above neighbours
+    pub reso_on: f32,
+    pub reso_depth_db: f32,
+    pub reso_thr_db: f32,
 }
 
 impl Default for HanacxDspParams {
@@ -118,6 +125,8 @@ impl Default for HanacxDspParams {
         p.auto_preamp_on = 1;
         p.stem_lo_hz = 220.0;
         p.dither_mode = 1.0;
+        p.reso_depth_db = 6.0;
+        p.reso_thr_db = 5.0;
         p.stem_hi_hz = 4000.0;
         p.bass_freq = 85.0;
         p.deesser_on = 1;
@@ -401,6 +410,10 @@ impl HallFdn {
 pub struct HanacxEngine {
     dither_rng: u32,
     dither_hold: u32,
+    reso: [Biquad64; RESO_N],
+    reso_cut: [f64; RESO_N],
+    reso_applied: [f64; RESO_N],
+    reso_max_cut: f32,
     fs: f64,
     params: HanacxDspParams,
     auto_preamp_db: f64,
@@ -494,6 +507,7 @@ impl HanacxEngine {
             pre_bp: [Biquad64::default(); PRE_BANDS], pre_env: [0.0; PRE_BANDS],
             spec_fc: [0.0; SPEC_BANDS], spec_ca: [0.0; SPEC_BANDS], spec_cr: [0.0; SPEC_BANDS],
             dither_rng: 0x9E37_79B9, dither_hold: 0,
+            reso: [Biquad64::default(); RESO_N], reso_cut: [0.0; RESO_N], reso_applied: [0.0; RESO_N], reso_max_cut: 0.0,
             fault_bypass: false, ir: None, ir_on: false, ir_mix: 1.0, ir_wet_gain: 1.0,
         };
 
@@ -660,6 +674,8 @@ impl HanacxEngine {
         let p = self.params;
         let fs = self.fs;
         let bypassed = p.bypass != 0 || self.fault_bypass;
+        // keep running while any cut is still ringing out so switching it off never clicks
+        let reso_active = p.reso_on > 0.5 || self.reso_applied.iter().any(|c| *c > 0.02);
         let dither_lsb: f32 = match p.dither_mode as u32 { 1 => 1.0 / 32768.0, 2 => 1.0 / 8388608.0, _ => 0.0 };
 
         // Impulse-response convolver (room / headphone / speaker correction) runs first, ahead of the nonlinear
@@ -816,6 +832,10 @@ impl HanacxEngine {
             (l, r) = self.mid.process(l, r);
             (l, r) = self.treble.process(l, r);
             for b in 0..peq_cnt { (l, r) = self.peq[b].process(l, r); }
+            if reso_active {
+                if i % 64 == 0 { self.update_resonance(&p, fs); }
+                for b in 0..RESO_N { if self.reso_applied[b] > 0.02 || self.reso_cut[b] > 0.02 { (l, r) = self.reso[b].process(l, r); } }
+            }
             (l, r) = self.clarity.process(l, r);
 
             if p.deesser_on != 0 {
@@ -1112,10 +1132,40 @@ impl HanacxEngine {
             out_tel[160 + s] = (((lvl + tilt) + 84.0) / 78.0).clamp(0.0, 1.0) as f32;
         }
         for i in 123..128 { out_tel[i] = 0.0; }
+        out_tel[123] = self.reso_max_cut;
         for j in 0..16 {
             out_tel[128 + j * 2] = scope_l[j];
             out_tel[128 + j * 2 + 1] = scope_r[j];
         }
+    }
+
+    /// Every 64 samples: compare each band of the pre-DSP spectrum with its neighbours (skipping the two nearest, which the
+    /// band filters overlap into). A band that stands out by more than the threshold gets a narrow dynamic cut.
+    fn update_resonance(&mut self, p: &HanacxDspParams, fs: f64) {
+        let on = p.reso_on > 0.5;
+        let depth = (p.reso_depth_db as f64).clamp(0.0, 15.0);
+        let thr = (p.reso_thr_db as f64).clamp(0.5, 15.0);
+        let atk = 1.0 - (-64.0 / (fs * 0.008)).exp();
+        let rel = 1.0 - (-64.0 / (fs * 0.12)).exp();
+        let mut lv = [-120.0f64; PRE_BANDS];
+        for s in 0..PRE_BANDS { lv[s] = 20.0 * (self.pre_env[s] * std::f64::consts::FRAC_PI_2 + 1e-9).log10(); }
+        let mut maxc = 0.0f64;
+        for b in 0..RESO_N {
+            let s = RESO_FIRST + b;
+            let at = |d: isize| lv[((s as isize + d).clamp(0, PRE_BANDS as isize - 1)) as usize];
+            let reference = 0.25 * (at(-4) + at(-3) + at(3) + at(4));
+            let excess = lv[s] - reference;
+            let target = if on && lv[s] > -65.0 { ((excess - thr) * 0.9).clamp(0.0, depth) } else { 0.0 };
+            let c = self.reso_cut[b];
+            self.reso_cut[b] = c + (target - c) * if target > c { atk } else { rel };
+            if (self.reso_cut[b] - self.reso_applied[b]).abs() > 0.05 || (self.reso_cut[b] < 0.02 && self.reso_applied[b] > 0.0) {
+                let g = if self.reso_cut[b] < 0.02 { 0.0 } else { -self.reso_cut[b] };
+                self.reso[b].set(0, self.spec_fc[2 * s + 1], g, 4.5, fs);
+                self.reso_applied[b] = -g;
+            }
+            if self.reso_cut[b] > maxc { maxc = self.reso_cut[b]; }
+        }
+        self.reso_max_cut = maxc as f32;
     }
 
     fn step_lufs_100ms(&mut self) {
@@ -1424,7 +1474,7 @@ mod tests {
 
     #[test]
     fn params_layout_matches_cpp_header() {
-        assert_eq!(std::mem::size_of::<HanacxDspParams>(), 1076);
+        assert_eq!(std::mem::size_of::<HanacxDspParams>(), 1088);
     }
 
     #[test]
@@ -1467,5 +1517,34 @@ mod tests {
         for i in 4800..9600 { let d = (on[i * 2] - off[i * 2]) as f64; err += d * d; }
         let rms_db = 10.0 * (err / 4800.0 + 1e-20).log10();
         assert!(rms_db < -85.0, "dither too loud: {rms_db} dB");
+    }
+
+    #[test]
+    fn resonance_suppressor_cuts_a_standing_peak_but_not_flat_noise() {
+        let fs = 48000usize;
+        let mut e = HanacxEngine::new(fs as u32);
+        let mut p = HanacxDspParams::default();
+        p.reso_on = 1.0; p.reso_depth_db = 9.0; p.reso_thr_db = 3.0; p.dither_mode = 0.0;
+        e.update_params(&p);
+        let mut tel = [0.0f32; TELEMETRY_LEN];
+        let mut rng = 12345u32;
+        let mut noise = move || { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; (rng as f32 / 4294967296.0 - 0.5) * 0.05 };
+        // pink-ish noise floor + a strong 2.5 kHz resonance
+        let mk = |n: usize, f: f32, amp: f32, noise: &mut dyn FnMut() -> f32, t0: usize| -> Vec<f32> {
+            (0..n).flat_map(|i| { let v = noise() + amp * (2.0 * std::f32::consts::PI * f * (t0 + i) as f32 / fs as f32).sin(); [v, v] }).collect()
+        };
+        let mut gain_after = 0.0f32;
+        for blk in 0..40 {
+            let mut buf = mk(4800, 2500.0, 0.2, &mut noise, blk * 4800);
+            e.process_block(&mut buf, 4800, &mut tel);
+            if blk == 39 { gain_after = tel[123]; }
+        }
+        assert!(gain_after > 3.0, "expected a cut on the 2.5 kHz resonance, got {gain_after} dB");
+        // noise only: nothing stands out -> cut relaxes back toward 0
+        for _ in 0..60 {
+            let mut buf = mk(4800, 2500.0, 0.0, &mut noise, 0);
+            e.process_block(&mut buf, 4800, &mut tel);
+        }
+        assert!(tel[123] < 1.5, "flat noise must not be suppressed, got {} dB", tel[123]);
     }
 }

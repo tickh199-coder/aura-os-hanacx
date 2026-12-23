@@ -218,6 +218,18 @@ fun SoundLabScreen(
                                 DspSliderRow("De-esser Depth", dsp.deEsserDepthDb, 0f, 8f, " dB", tokens) { onUpdateDsp(dsp.copy(deEsserDepthDb = it)) }
                                 DspSliderRow("De-esser Threshold", dsp.deEsserThreshDb, -36f, -6f, " dB", tokens) { onUpdateDsp(dsp.copy(deEsserThreshDb = it)) }
                                 DspSliderRow("Transient Preservation", dsp.transientKeepPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(transientKeepPct = (it / 5f).roundToInt() * 5f)) }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Resonance Suppressor", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("กดย่านที่แหลม/ก้องโด่งขึ้นมาเทียบกับย่านข้างเคียงอัตโนมัติ (150 Hz – 12 kHz) แบบ Soothe", color = tokens.textSecondary, fontSize = 11.sp)
+                                    }
+                                    Switch(checked = dsp.resoOn, onCheckedChange = { onUpdateDsp(dsp.copy(resoOn = it)) })
+                                }
+                                if (dsp.resoOn) {
+                                    ProGainReductionBar("RESONANCE CUT (ย่านที่ถูกกดมากสุด)", telemetry.resoCutDb, 12f, tokens)
+                                    DspSliderRow("Depth (กดได้สูงสุด)", dsp.resoDepthDb, 0f, 12f, " dB", tokens) { onUpdateDsp(dsp.copy(resoDepthDb = (it * 2f).roundToInt() / 2f)) }
+                                    DspSliderRow("Sensitivity (ไวแค่ไหน)", dsp.resoSensPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(resoSensPct = (it / 5f).roundToInt() * 5f)) }
+                                }
                                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(tokens.elevated).padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text("Sibilance Guard", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)

@@ -208,7 +208,7 @@ object AuraPresetStorage {
                 })
             }
         })
-        put("ditherMode", d.ditherMode); put("stemLoHz", d.stemLoHz.toDouble()); put("stemHiHz", d.stemHiHz.toDouble())
+        put("ditherMode", d.ditherMode); put("resoOn", d.resoOn); put("resoDepthDb", d.resoDepthDb.toDouble()); put("resoSensPct", d.resoSensPct.toDouble()); put("capLat", d.captureLatencyMode); put("stemLoHz", d.stemLoHz.toDouble()); put("stemHiHz", d.stemHiHz.toDouble())
         put("stems", JSONArray().apply {
             d.stems.forEach { st ->
                 put(JSONObject().apply {
@@ -340,6 +340,10 @@ object AuraPresetStorage {
             dynBands = dyn,
             stems = stems,
             ditherMode = o.optInt("ditherMode", def.ditherMode).coerceIn(0, 2),
+            resoOn = o.optBoolean("resoOn", def.resoOn),
+            resoDepthDb = o.optDouble("resoDepthDb", def.resoDepthDb.toDouble()).toFloat().coerceIn(0f, 12f),
+            resoSensPct = o.optDouble("resoSensPct", def.resoSensPct.toDouble()).toFloat().coerceIn(0f, 100f),
+            captureLatencyMode = o.optInt("capLat", def.captureLatencyMode).coerceIn(0, 2),
             stemLoHz = o.optDouble("stemLoHz", def.stemLoHz.toDouble()).toFloat(),
             stemHiHz = o.optDouble("stemHiHz", def.stemHiHz.toDouble()).toFloat()
         )

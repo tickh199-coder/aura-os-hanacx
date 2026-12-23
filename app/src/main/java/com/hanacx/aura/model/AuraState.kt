@@ -56,7 +56,8 @@ data class EngineTelemetry(
     val deqDg1: Float = 0f,
     val deqDg2: Float = 0f,
     val deqDg3: Float = 0f,
-    val autoNormDb: Float = 0f
+    val autoNormDb: Float = 0f,
+    val resoCutDb: Float = 0f
 ) {
     val abLoudnessDeltaDb: Float
         get() = if (lufsS > -65f && lufsSrcS > -65f) (lufsS - lufsSrcS).coerceIn(-12f, 12f) else 0f
@@ -70,7 +71,7 @@ data class EngineTelemetry(
                 bassE = t[11], midE = t[12], highE = t[13], preAmpDb = t[14], faultBypass = t[15] > 0.5f,
                 truePeakDb = t[112], crestFactorDb = t[113], lufsSrcS = t[114],
                 mbGrLow = t[115], mbGrMid = t[116], mbGrHigh = t[117],
-                deqDg0 = t[118], deqDg1 = t[119], deqDg2 = t[120], deqDg3 = t[121], autoNormDb = t[122]
+                deqDg0 = t[118], deqDg1 = t[119], deqDg2 = t[120], deqDg3 = t[121], autoNormDb = t[122], resoCutDb = t[123]
             )
         }
     }
@@ -290,6 +291,12 @@ data class DspConfig(
     ),
     /** Output dither: 0 off, 1 TPDF @16-bit, 2 TPDF @24-bit. */
     val ditherMode: Int = 1,
+    /** Resonance suppressor (Soothe-style): on, max cut dB, sensitivity 0..100 %. */
+    val resoOn: Boolean = false,
+    val resoDepthDb: Float = 6f,
+    val resoSensPct: Float = 50f,
+    /** App-capture jitter buffer range: 0 balanced, 1 low latency, 2 stable. */
+    val captureLatencyMode: Int = 0,
     val stemLoHz: Float = 220f,
     val stemHiHz: Float = 4000f,
     val stems: List<StemChannel> = listOf(
@@ -297,7 +304,7 @@ data class DspConfig(
     )
 ) {
     fun toNativeVector(): FloatArray {
-        val out = FloatArray(62 + 32 * 5 + 4 * 8 + 4 * 3 + 3) // 269 floats exact
+        val out = FloatArray(62 + 32 * 5 + 4 * 8 + 4 * 3 + 7) // 273 floats exact
         var k = 0
         fun put(v: Float) { out[k++] = v }
         fun putB(b: Boolean) { out[k++] = if (b) 1f else 0f }
@@ -336,6 +343,8 @@ data class DspConfig(
         }
         put(stemLoHz); put(stemHiHz)
         put(ditherMode.toFloat())
+        putB(resoOn); put(resoDepthDb); put(9f - 0.07f * resoSensPct)
+        put(captureLatencyMode.toFloat())
         return out
     }
 }

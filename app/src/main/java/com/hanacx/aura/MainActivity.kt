@@ -623,6 +623,8 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                                 alpha = panelAlpha,
                                                 onSelectMode = { captureMode = it },
                                                 onTrimChange = { dsp = dsp.copy(manualTrimDb = it) },
+                                                latencyMode = dsp.captureLatencyMode,
+                                                onLatencyMode = { dsp = dsp.copy(captureLatencyMode = it) },
                                                 onStart = { doStartCapture() },
                                                 onStop = {
                                                     DiagLog.log("CAPTURE", "stopped by user: ${appCapture.captureStats()}")
@@ -888,6 +890,8 @@ fun CaptureScreen(
     alpha: Float,
     onSelectMode: (ExternalCaptureMode) -> Unit,
     onTrimChange: (Float) -> Unit,
+    latencyMode: Int,
+    onLatencyMode: (Int) -> Unit,
     onBypass: (Boolean) -> Unit,
     onOpenLab: () -> Unit,
     onStart: () -> Unit,
@@ -968,6 +972,20 @@ fun CaptureScreen(
                         ) {
                             Icon(if (active) Icons.Rounded.Stop else Icons.Rounded.PowerSettingsNew, if (active) "หยุดจับเสียง" else "ขออนุญาตและเริ่มจับเสียง",
                                 tint = tokens.accentFg, modifier = Modifier.size(34.dp))
+                        }
+                    }
+                }
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("ความหน่วงตอนจับเสียง (ต่ำ = เอคโค่กับแอปต้นทางน้อยลง แต่เสี่ยงสะดุด)", color = tokens.textMuted, fontSize = 11.sp)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(1 to "ต่ำ 16–48 ms", 0 to "สมดุล 24–90", 2 to "เสถียร 40–140").forEach { (m, label) ->
+                            val on = latencyMode == m
+                            Box(
+                                Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (on) tokens.accent.copy(0.18f) else tokens.elevated)
+                                    .border(1.dp, if (on) tokens.accent else tokens.hairline, RoundedCornerShape(10.dp))
+                                    .clickable { onLatencyMode(m) }.padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) { Text(label, color = if (on) tokens.accent else tokens.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
                         }
                     }
                 }
