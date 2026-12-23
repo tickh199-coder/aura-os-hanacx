@@ -93,8 +93,8 @@ private suspend fun search(country: String, tag: String, query: String): List<We
         jobs.forEach { it.cancel() }
         found
     }
-    if (live != null) { synchronized(searchCache) { searchCache[key] = live }; live }
-    else synchronized(searchCache) { searchCache[key] }
+    if (live != null) { synchronized(searchCache) { searchCache.put(key, live) }; live }
+    else synchronized(searchCache) { searchCache.get(key) }
 }
 
 private val searchCache = LruCache<String, List<WebStation>>(24)
