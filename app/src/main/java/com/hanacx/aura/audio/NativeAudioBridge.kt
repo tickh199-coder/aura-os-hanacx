@@ -181,14 +181,14 @@ class AuraTrackStreamer(private val context: Context) {
 
     fun playUri(uri: Uri, deck: Int = 0, crossfadeMs: Int = 0, onEnded: () -> Unit = {}) {
         NativeAudioBridge.setCaptureMode(false)
-        playSource(deck, crossfadeMs, 0, onEnded) { extractor ->
+        playSource(deck, crossfadeMs, 0, onEnded, {}) { extractor ->
             extractor.setDataSource(context, uri, null)
         }
     }
 
-    fun playUrl(url: String, deck: Int = 0) {
+    fun playUrl(url: String, deck: Int = 0, onFailed: () -> Unit = {}) {
         NativeAudioBridge.setCaptureMode(false)
-        playSource(deck, 0, 6, {}) { extractor ->
+        playSource(deck, 0, 6, {}, onFailed) { extractor ->
             extractor.setDataSource(url)
         }
     }
@@ -198,6 +198,7 @@ class AuraTrackStreamer(private val context: Context) {
         crossfadeMs: Int,
         retries: Int,
         onEnded: () -> Unit,
+        onFailed: () -> Unit = {},
         configureSource: (MediaExtractor) -> Unit
     ) {
         // The previous decoder must be completely finished before the new one touches the deck; otherwise both
@@ -212,6 +213,7 @@ class AuraTrackStreamer(private val context: Context) {
             if (myGen != generation) return@launch
             NativeAudioBridge.clearDeck(deck)
             var attempt = 0
+            var everPlayed = false
             while (isActive) {
                 val runStart = System.currentTimeMillis()
                 val finished = decodeOnce(deck, crossfadeMs, configureSource)
@@ -230,9 +232,16 @@ class AuraTrackStreamer(private val context: Context) {
                 // Live streams: reconnect after a drop instead of going silent. Exponential back-off with jitter, waits for the
                 // network to come back, resets once a connection has held for a while, and gives up only after ~30 quick failures.
                 if (retries == 0) return@launch
-                if (System.currentTimeMillis() - runStart > 20_000L) attempt = 0
+                val ranFor = System.currentTimeMillis() - runStart
+                if (ranFor > 5_000L) everPlayed = true
+                if (ranFor > 20_000L) attempt = 0
                 attempt++
-                if (attempt > 30) { DiagLog.log("NET", "stream gave up after $attempt quick failures"); return@launch }
+                // A station that has never produced audio is most likely dead/unsupported: stop after 4 tries and say so.
+                if (attempt > (if (everPlayed) 30 else 4)) {
+                    DiagLog.log("NET", "stream gave up after $attempt quick failures (everPlayed=$everPlayed)")
+                    withContext(Dispatchers.Main) { onFailed() }
+                    return@launch
+                }
                 if (!NetWatch.online) {
                     DiagLog.log("NET", "offline (${NetWatch.kind}) — waiting for the network")
                     val waited = NetWatch.awaitOnline()

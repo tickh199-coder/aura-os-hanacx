@@ -172,7 +172,8 @@ fun HomeHero(
 fun WebMiniPlayer(
     title: String, subtitle: String, art: ImageBitmap?, isPlaying: Boolean, live: Boolean, playToken: Int, durationMs: Long,
     bassEnergy: Float, tokens: AuraThemeTokens, alpha: Float,
-    onExpand: () -> Unit, onPlayPause: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit
+    onExpand: () -> Unit, onPlayPause: () -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Long) -> Unit,
+    showSkip: Boolean = !live
 ) {
     val pal = rememberCoverPalette(art, tokens.accent)
     val shape = RoundedCornerShape(22.dp)
@@ -195,9 +196,9 @@ fun WebMiniPlayer(
                 }
                 Text(subtitle, color = tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (!live) RoundCtl(Icons.Rounded.SkipPrevious, 38.dp, tokens, false, true, onPrev)
+            if (showSkip) RoundCtl(Icons.Rounded.SkipPrevious, 38.dp, tokens, false, true, onPrev)
             RoundCtl(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, 54.dp, tokens, true, true, onPlayPause)
-            if (!live) RoundCtl(Icons.Rounded.SkipNext, 38.dp, tokens, false, true, onNext)
+            if (showSkip) RoundCtl(Icons.Rounded.SkipNext, 38.dp, tokens, false, true, onNext)
         }
         if (!live && durationMs > 0) SeekRow(playToken, isPlaying, durationMs, tokens, 12, onSeek)
     }

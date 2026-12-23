@@ -400,6 +400,25 @@ fun AuraRootApp(hwSr: Int = 48000) {
                 }
             }
 
+            fun playRadio(st: WebStation) {
+                appCapture.stop(); captureActive = false
+                activeRadio = st; activeIdx = -1; isPlaying = true
+                DiagLog.log("PLAY", "radio ${st.name} ${st.codec} ${st.bitrate}kbps")
+                TrackArt.current = null
+                streamer.playUrl(st.url) {
+                    isPlaying = false
+                    android.widget.Toast.makeText(ctx, "สถานี “${st.name}” เล่นไม่ได้ (ไม่มีสัญญาณหรือรูปแบบไม่รองรับ) ลองสถานีอื่น", android.widget.Toast.LENGTH_LONG).show()
+                }
+                startFgService(st.name, "LIVE RADIO")
+            }
+            fun stepRadio(dir: Int) {
+                val q = RadioQueue.list
+                val cur = activeRadio ?: return
+                if (q.size < 2) return
+                val i = q.indexOfFirst { it.url == cur.url }
+                val n = if (i < 0) 0 else ((i + dir) % q.size + q.size) % q.size
+                playRadio(q[n])
+            }
             fun doStartCapture() {
                 captureError = null
                 captureSilentWarned = false
@@ -511,10 +530,12 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                     else -> "${tracks.getOrNull(activeIdx)?.format ?: "PCM"} • ${routeInfo.routeKind} ${routeInfo.sampleRateHz / 1000}kHz"
                                 }
                                 val miniLive = captureActive || activeRadio != null || activeIdx < 0
+                                val miniRadioLogo = rememberRadioLogo(activeRadio?.icon)
                                 WebMiniPlayer(
                                     title = miniTitle,
                                     subtitle = if (!miniLive) listOfNotNull(tracks.getOrNull(activeIdx)?.artist?.takeIf { it.isNotBlank() }, tracks.getOrNull(activeIdx)?.format).joinToString(" • ").ifEmpty { miniSub } else miniSub,
-                                    art = if (!miniLive) (TrackArt.get(tracks.getOrNull(activeIdx)?.uri) ?: AuraImages.get(AuraImageKind.COVER)) else null,
+                                    art = if (activeRadio != null) miniRadioLogo else if (!miniLive) (TrackArt.get(tracks.getOrNull(activeIdx)?.uri) ?: AuraImages.get(AuraImageKind.COVER)) else null,
+                                    showSkip = !miniLive || (activeRadio != null && RadioQueue.list.size > 1),
                                     isPlaying = isPlaying,
                                     live = miniLive,
                                     playToken = playToken,
@@ -525,10 +546,11 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                     onExpand = { showNowPlaying = true },
                                     onPlayPause = { isPlaying = !isPlaying; streamer.isPaused = !isPlaying },
                                     onPrev = {
-                                        if (PlayClock.nowMs() > 3000L || activeIdx <= 0) { streamer.seekTo(0); PlayClock.seekTo(0) }
+                                        if (activeRadio != null) stepRadio(-1)
+                                        else if (PlayClock.nowMs() > 3000L || activeIdx <= 0) { streamer.seekTo(0); PlayClock.seekTo(0) }
                                         else playTrackAt(activeIdx - 1)
                                     },
-                                    onNext = { val n = nextIndex(activeIdx, true); if (n in tracks.indices) playTrackAt(n) },
+                                    onNext = { if (activeRadio != null) stepRadio(1) else { val n = nextIndex(activeIdx, true); if (n in tracks.indices) playTrackAt(n) } },
                                     onSeek = { ms -> streamer.seekTo(ms); PlayClock.seekTo(ms) }
                                 )
                             }
@@ -599,14 +621,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                                 onPick = { pickFilesLauncher.launch(arrayOf("audio/*")) },
                                                 onPlay = { idx -> playTrackAt(idx) }
                                             )
-                                            ExploreSubTab.RADIO -> RadioScreen(activeRadio?.url, tokens, panelAlpha) { st ->
-                                                appCapture.stop(); captureActive = false
-                                                activeRadio = st; activeIdx = -1; isPlaying = true
-                                                DiagLog.log("PLAY", "radio ${st.name} ${st.codec} ${st.bitrate}kbps")
-                                                TrackArt.current = null
-                                                streamer.playUrl(st.url)
-                                                startFgService(st.name, "LIVE RADIO")
-                                            }
+                                            ExploreSubTab.RADIO -> RadioScreen(activeRadio?.url, tokens, panelAlpha) { st -> playRadio(st) }
                                             ExploreSubTab.CAPTURE -> CaptureScreen(
                                                 active = captureActive,
                                                 mode = captureMode,

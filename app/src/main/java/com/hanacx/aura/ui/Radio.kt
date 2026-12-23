@@ -33,6 +33,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
+/** The station list currently shown in Explore → Radio, so the mini player can step to the previous/next station. */
+object RadioQueue { @Volatile var list: List<WebStation> = emptyList() }
+
 data class WebStation(val name: String, val url: String, val icon: String, val country: String, val tags: String, val codec: String, val bitrate: Int)
 
 private fun JSONObject.station() = WebStation(
@@ -189,6 +192,7 @@ fun RadioScreen(activeUrl: String?, tokens: AuraThemeTokens, alpha: Float, onPla
         loading = false
     }
     val shown = (if (country == "FAV") favs else stations).filter { genre != "hifi" || it.bitrate >= 192 }
+    androidx.compose.runtime.SideEffect { RadioQueue.list = shown }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
