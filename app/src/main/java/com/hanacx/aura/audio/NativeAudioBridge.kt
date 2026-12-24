@@ -571,6 +571,7 @@ class AuraAppCaptureSession {
     @Volatile private var capT0 = 0L
     @Volatile private var capFirstAudioMs = -1L
     /** One-line capture health summary for the diagnostic log (reads delivered, loudest sample ever seen, time to first sound). */
+    fun captureEverHadAudio(): Boolean = capFirstAudioMs >= 0
     fun captureStats(): String {
         val pk = if (capPeakEver > 1e-5f) "%.1f".format(20f * log10(capPeakEver)) else "-inf"
         return "reads=$capReads peakEver=${pk}dBFS firstAudio=${if (capFirstAudioMs < 0) "never" else "${capFirstAudioMs}ms"}"

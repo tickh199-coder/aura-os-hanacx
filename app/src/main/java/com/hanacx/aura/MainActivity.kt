@@ -262,8 +262,10 @@ fun AuraRootApp(hwSr: Int = 48000) {
                     captureLevelDb = if (captureActive) appCapture.inputLevelDb else -60f
                     if (captureActive && captureMode == ExternalCaptureMode.APP_AUDIO && captureError == null && System.currentTimeMillis() - captureT0 > 6000 && captureLevelDb <= -59f && !captureSilentWarned) {
                         captureSilentWarned = true
-                        captureError = "จับเสียงอยู่แต่ไม่ได้ยินอะไรเลย 6 วินาที — เปิดเพลงในแอปต้นทางก่อน และบางแอป (เช่น Netflix, บางแอปสตรีมมิ่ง) ห้ามจับเสียงตามนโยบาย ลองกับเครื่องเล่น/เบราว์เซอร์/YouTube แทน"
-                        DiagLog.log("CAPTURE", "silent for 6s: ${appCapture.captureStats()}")
+                        // Only a capture that has NEVER heard anything is an error; a source app that was merely paused mid-session is not.
+                        if (appCapture.captureEverHadAudio()) DiagLog.log("CAPTURE", "source went quiet for 6s (paused?): ${appCapture.captureStats()}")
+                        else captureError = "จับเสียงอยู่แต่ไม่ได้ยินอะไรเลย 6 วินาที — เปิดเพลงในแอปต้นทางก่อน และบางแอป (เช่น Netflix, บางแอปสตรีมมิ่ง) ห้ามจับเสียงตามนโยบาย ลองกับเครื่องเล่น/เบราว์เซอร์/YouTube แทน"
+                        if (captureError != null) DiagLog.log("CAPTURE", "silent for 6s: ${appCapture.captureStats()}")
                     }
                     delay(16)
                 }
