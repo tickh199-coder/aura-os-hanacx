@@ -185,7 +185,7 @@ class AuraTrackStreamer(private val context: Context) {
 
     fun playUri(uri: Uri, deck: Int = 0, crossfadeMs: Int = 0, onEnded: () -> Unit = {}) {
         NativeAudioBridge.setCaptureMode(false)
-        playSource(deck, crossfadeMs, 0, onEnded, {}) { extractor ->
+        playSource(deck, crossfadeMs, 0, onEnded, {}, uri) { extractor ->
             extractor.setDataSource(context, uri, null)
         }
     }
@@ -203,6 +203,7 @@ class AuraTrackStreamer(private val context: Context) {
         retries: Int,
         onEnded: () -> Unit,
         onFailed: () -> Unit = {},
+        nativeUri: Uri? = null,
         configureSource: (MediaExtractor) -> Unit
     ) {
         // The previous decoder must be completely finished before the new one touches the deck; otherwise both
@@ -220,7 +221,10 @@ class AuraTrackStreamer(private val context: Context) {
             var everPlayed = false
             while (isActive) {
                 val runStart = System.currentTimeMillis()
-                val finished = decodeOnce(deck, crossfadeMs, configureSource)
+                // FLAC / WAV / DSD files go through the in-app decoder first (full bit depth, any rate, DSD support);
+                // null means "not one of those" and the platform decoder takes over exactly as before.
+                val finished = (if (nativeUri != null) decodeNative(deck, crossfadeMs, nativeUri) else null)
+                    ?: decodeOnce(deck, crossfadeMs, configureSource)
                 if (!isActive) return@launch
                 if (finished) {
                     // Let the last decoded audio actually play before announcing the end (auto-next must not cut the tail).
@@ -259,6 +263,47 @@ class AuraTrackStreamer(private val context: Context) {
                 var waitedMs = 0L
                 while (isActive && waitedMs < back && NetWatch.epoch == epochBefore) { delay(200); waitedMs += 200 }   // a network switch retries at once
             }
+        }
+    }
+
+    /** In-app decode of FLAC/WAV/DSD. Returns null when the file is not one of those (or cannot be opened), true at normal end. */
+    private suspend fun decodeNative(deck: Int, crossfadeMs: Int, uri: Uri): Boolean? {
+        val fd = runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.detachFd() }.getOrNull() ?: return null
+        val h = NativeDecoder.open(fd)
+        if (h == 0L) return null
+        try {
+            val info = IntArray(4)
+            if (!NativeDecoder.info(h, info)) return null
+            val rate = info[0]
+            val total = NativeDecoder.totalFrames(h)
+            durationMs = if (total > 0 && rate > 0) total * 1000L / rate else 0L
+            sourceInfo = "${NativeDecoder.kindName(info[3])} · $rate Hz · ${info[1]}ch · " +
+                (if (info[3] == 3) "DSD→PCM" else "${info[2]}-bit") + " · in-app decoder"
+            HiResDirect.onSourceRate(rate)
+            NativeAudioBridge.setActiveDeck(deck, crossfadeMs)
+            val pcm = FloatArray(4096 * 2)
+            while (currentCoroutineContext().isActive) {
+                val seek = pendingSeekMs
+                if (seek >= 0L) {
+                    pendingSeekMs = -1L
+                    NativeDecoder.seek(h, seek * rate / 1000L)
+                    NativeAudioBridge.clearDeck(deck)
+                    NativeAudioBridge.setActiveDeck(deck, 0)
+                }
+                val n = NativeDecoder.read(h, pcm, 4096)
+                if (n <= 0) return true
+                currentPositionMs = NativeDecoder.position(h) * 1000L / rate
+                var offset = 0
+                while (offset < n && currentCoroutineContext().isActive) {
+                    val want = min(4096, n - offset)
+                    val pushed = NativeAudioBridge.pushPcmDeck(deck, pcm, offset, want, rate)
+                    offset += pushed
+                    if (pushed < want) delay(6)   // ring is full: the engine is playing it out
+                }
+            }
+            return false
+        } finally {
+            NativeDecoder.close(h)
         }
     }
 

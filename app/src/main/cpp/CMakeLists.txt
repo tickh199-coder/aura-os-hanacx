@@ -29,8 +29,10 @@ set(RUST_LIB_PATH "${CMAKE_SOURCE_DIR}/../../../../rust/hanacx_dsp/target/${RUST
 add_library(hanacx_dsp STATIC IMPORTED)
 set_target_properties(hanacx_dsp PROPERTIES IMPORTED_LOCATION "${RUST_LIB_PATH}")
 
-add_library(aura_audio SHARED audio_engine.cpp)
+add_library(aura_audio SHARED audio_engine.cpp native_decoder_jni.cpp)
 target_include_directories(aura_audio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # NOTE: no -ffast-math. It lets the compiler delete std::isfinite()/NaN checks, which guard the DSP against bad UI values.
 target_compile_options(aura_audio PRIVATE -std=c++2c -O3 -fno-math-errno -Wall -Wextra)
+# third-party single-header decoders (public domain): their warnings are not ours to fix
+set_source_files_properties(native_decoder_jni.cpp PROPERTIES COMPILE_OPTIONS "-Wno-unused-function;-Wno-unused-parameter;-Wno-sign-compare")
 target_link_libraries(aura_audio PRIVATE oboe hanacx_dsp android log)
