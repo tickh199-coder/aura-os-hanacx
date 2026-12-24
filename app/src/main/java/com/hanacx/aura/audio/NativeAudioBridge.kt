@@ -164,6 +164,10 @@ object RadioBrowserClient {
 }
 
 class AuraTrackStreamer(private val context: Context) {
+    companion object {
+        /** Last decoder description, for the diagnostic report ("FLAC · 96000 Hz · 2ch · 24-bit · in-app decoder"). */
+        @Volatile var lastSourceInfo: String = ""
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var decodeJob: Job? = null
     @Volatile private var generation = 0
@@ -279,6 +283,7 @@ class AuraTrackStreamer(private val context: Context) {
             durationMs = if (total > 0 && rate > 0) total * 1000L / rate else 0L
             sourceInfo = "${NativeDecoder.kindName(info[3])} · $rate Hz · ${info[1]}ch · " +
                 (if (info[3] == 3) "DSD→PCM" else "${info[2]}-bit") + " · in-app decoder"
+            lastSourceInfo = sourceInfo
             HiResDirect.onSourceRate(rate)
             NativeAudioBridge.setActiveDeck(deck, crossfadeMs)
             val pcm = FloatArray(4096 * 2)
@@ -381,7 +386,8 @@ class AuraTrackStreamer(private val context: Context) {
                         if (of.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) ch = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
                         enc = if (of.containsKey(MediaFormat.KEY_PCM_ENCODING)) of.getInteger(MediaFormat.KEY_PCM_ENCODING)
                               else AudioFormat.ENCODING_PCM_16BIT
-                        sourceInfo = "$mime · $sr Hz · ${ch}ch · ${encName(enc)}"
+                        sourceInfo = "$mime · $sr Hz · ${ch}ch · ${encName(enc)} · MediaCodec"
+                        lastSourceInfo = sourceInfo
                         HiResDirect.onSourceRate(sr)
                     }
                     outIdx >= 0 -> {

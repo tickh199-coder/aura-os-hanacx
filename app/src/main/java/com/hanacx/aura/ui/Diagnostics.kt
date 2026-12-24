@@ -384,6 +384,8 @@ fun buildDiagReport(ctx: Context, d: DiagInput, withLogcat: Boolean): String {
     checks.forEach { sb.append(when (it.level) { 0 -> "✓ "; 1 -> "! "; else -> "✗ " }).append(it.title).append(": ").append(it.detail).append('\n') }
 
     sb.append("\n--- PLAYBACK ---\n")
+    sb.append("decoder: ${com.hanacx.aura.audio.AuraTrackStreamer.lastSourceInfo.ifBlank { "(none yet)" }}\n")
+    sb.append("hi-res direct: ${if (com.hanacx.aura.audio.HiResDirect.enabled.value) com.hanacx.aura.audio.HiResDirect.status.value.replace("\n", " | ") else "off"}\n")
     sb.append("source: ${d.source} • playing=${d.isPlaying} • position=${PlayClock.nowMs() / 1000}s • testSignal=${d.testSignal}\n")
     sb.append("capture: active=${d.captureActive} mode=${d.captureMode} inputLevel=${f1(d.captureLevelDb)} dBFS\n")
 
