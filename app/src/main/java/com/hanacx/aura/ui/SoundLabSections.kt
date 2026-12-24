@@ -462,21 +462,29 @@ private fun AnalyzerContainerCard(
     // Resonance hunter: a narrow peak that stays >6 dB above its neighbourhood for ~1 s is flagged (spectrum is
     // tilt-compensated and scaled x78 dB, so differences are real dB).
     LaunchedEffect(showRes) {
+        // Hysteresis so the list does not flicker: a peak is flagged after ~1 s (hold >= 4) and only dropped after it has been
+        // gone for ~4 s (hold back to 0); its prominence is smoothed so the numbers in the banner do not jitter either.
         val hold = IntArray(64)
+        val shownBand = BooleanArray(64)
+        val promSm = FloatArray(64)
         while (true) {
             kotlinx.coroutines.delay(250)
             val sp = specNow
-            if (!showRes || sp.size < 64 || sp.average() < 0.04) { hold.fill(0); res.clear(); continue }
-            val found = ArrayList<Pair<Float, Float>>()
+            if (!showRes || sp.size < 64 || sp.average() < 0.04) { hold.fill(0); shownBand.fill(false); res.clear(); continue }
             for (i in 3 until 61) {
                 val nb = (sp[i - 3] + sp[i - 2] + sp[i + 2] + sp[i + 3]) / 4f
                 val prom = (sp[i] - nb) * 78f
                 val isPeak = sp[i] >= sp[i - 1] && sp[i] >= sp[i + 1]
-                hold[i] = if (isPeak && prom > 6f) minOf(hold[i] + 1, 8) else maxOf(hold[i] - 2, 0)
-                if (hold[i] >= 4) found.add((25.0 * Math.pow(18000.0 / 25.0, i / 63.0)).toFloat() to prom)
+                hold[i] = if (isPeak && prom > 6f) minOf(hold[i] + 1, 16) else maxOf(hold[i] - 1, 0)
+                if (isPeak && prom > 6f) promSm[i] += (prom - promSm[i]) * 0.3f
+                if (hold[i] >= 4) shownBand[i] = true else if (hold[i] == 0) shownBand[i] = false
             }
+            val found = ArrayList<Pair<Float, Float>>()
+            for (i in 3 until 61) if (shownBand[i]) found.add((25.0 * Math.pow(18000.0 / 25.0, i / 63.0)).toFloat() to promSm[i])
             val top = found.sortedByDescending { it.second }.take(3)
-            res.clear(); res.addAll(top)
+            if (top.map { it.first } != res.map { it.first } || top.zip(res).any { (a, b) -> kotlin.math.abs(a.second - b.second) >= 1f }) {
+                res.clear(); res.addAll(top)
+            }
         }
     }
     AuraGlassCard(tokens = tokens, alpha = alpha, paddingValues = PaddingValues(12.dp)) {
@@ -564,25 +572,39 @@ private fun AnalyzerContainerCard(
                 resonances = if (showRes) res.toList() else emptyList(),
                 distill = PeqLook.distill, showReal = PeqLook.showReal, preAmpDb = telemetry.preAmpDb, distillTolDb = PeqLook.distillTol, realSpeed = PeqLook.realSpeed
             )
-            if (showRes && res.isNotEmpty()) {
+            if (showRes) {
+                // One fixed-height slot (strongest resonance only): the card never grows or shrinks, so nothing below it jumps.
                 Spacer(Modifier.height(8.dp))
-                res.toList().forEach { (fc, prom) ->
-                    val fTxt = if (fc >= 1000f) "%.1f kHz".format(fc / 1000f) else "${fc.roundToInt()} Hz"
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFFFF5470).copy(alpha = 0.10f))
-                            .border(1.dp, Color(0xFFFF5470).copy(alpha = 0.35f), RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("เสียงก้องเด่นที่ $fTxt  (+${prom.roundToInt()} dB)", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Text("แนะนำตัดแคบๆ ${"%.1f".format(-minOf(prom * 0.6f, 8f))} dB", color = tokens.textSecondary, fontSize = 10.sp)
+                val top = res.firstOrNull()
+                Box(Modifier.fillMaxWidth().height(52.dp)) {
+                    if (top == null) {
+                        Row(
+                            Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).background(tokens.elevated.copy(alpha = 0.5f))
+                                .border(1.dp, tokens.hairline, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("ไม่พบเสียงก้องเด่น", color = tokens.textMuted, fontSize = 11.sp)
                         }
-                        SmallActionPill("ตัดให้", tokens.accent, tokens.accentFg, Modifier) {
-                            if (dsp.peqBands.size < 32) {
-                                val nb = PeqBand(enabled = true, type = 0, fc = fc.roundToInt().toFloat(), gainDb = -(minOf(prom * 0.6f, 8f) * 10f).roundToInt() / 10f, q = 6f)
-                                val next = dsp.peqBands + nb
-                                onUpdateDsp(dsp.copy(peqBands = next))
-                                onSelectPeq(next.lastIndex)
+                    } else {
+                        val (fc, prom) = top
+                        val fTxt = if (fc >= 1000f) "%.1f kHz".format(fc / 1000f) else "${fc.roundToInt()} Hz"
+                        val cutDb = minOf(prom * 0.6f, 8f)
+                        Row(
+                            Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).background(Color(0xFFFF5470).copy(alpha = 0.10f))
+                                .border(1.dp, Color(0xFFFF5470).copy(alpha = 0.35f), RoundedCornerShape(10.dp)).padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("เสียงก้องเด่นที่ $fTxt  (+${prom.roundToInt()} dB)", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text("แนะนำตัดแคบๆ ${"%.1f".format(-cutDb)} dB", color = tokens.textSecondary, fontSize = 10.sp, maxLines = 1)
+                            }
+                            SmallActionPill("ตัดให้", tokens.accent, tokens.accentFg, Modifier) {
+                                if (dsp.peqBands.size < 32) {
+                                    val nb = PeqBand(enabled = true, type = 0, fc = fc.roundToInt().toFloat(), gainDb = -(cutDb * 10f).roundToInt() / 10f, q = 6f)
+                                    val next = dsp.peqBands + nb
+                                    onUpdateDsp(dsp.copy(peqBands = next))
+                                    onSelectPeq(next.lastIndex)
+                                }
                             }
                         }
                     }
