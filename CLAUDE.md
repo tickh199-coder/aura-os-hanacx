@@ -27,8 +27,8 @@ The owner has given standing permission to choose upgrades (UI or audio quality/
 - The diagnostic report (Diagnostics.kt) is the main feedback channel: add a line there for anything new that could fail on device.
 
 ## Backlog (pick by value; owner has not prioritised)
-1. On-screen offline/reconnecting banner (only a `[NET]` log line exists).
-2. Stalled-but-connected streams can block MediaExtractor reads: needs an OkHttp-based fetcher with a read timeout.
-3. PEQ page parity with the web prototype: preset pill bar under the graph, 5 tabs, lure/warp buttons; per-skin tuning.
-4. More decoders on demand (APE, WavPack, ALAC), DST-compressed DFF.
-5. Confirm on device: capture latency "low" mode, resonance suppressor, dither, Hi-Res Direct on the owner's USB DAC, UI zoom default 60%.
+Done: offline banner (radio only); live-stream stall guard (15 s without progress -> drop and reconnect; the stuck MediaExtractor read is abandoned, not interrupted).
+1. Offline banner for capture/library-over-network use cases; an on-screen "reconnecting #n" indicator.
+2. PEQ page parity with the web prototype: preset pill bar under the graph, 5 tabs, lure/warp buttons; per-skin tuning.
+3. More decoders on demand (APE, WavPack, ALAC), DST-compressed DFF.
+4. Confirm on device: capture latency "low" mode, resonance suppressor, dither, Hi-Res Direct on the owner's USB DAC, Auto-Preamp "balanced", UI zoom default 60%.
