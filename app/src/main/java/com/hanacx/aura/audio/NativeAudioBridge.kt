@@ -174,6 +174,8 @@ class AuraTrackStreamer(private val context: Context) {
 
     /** Pausing is done inside the native engine, so it is silent immediately instead of after the decoded look-ahead drains. */
     @Volatile var isPaused = false
+    /** Last time the live-stream decoder made progress; the stall guard drops a connection that is open but silent. */
+    @Volatile private var progressMs = 0L
         set(value) {
             field = value
             NativeAudioBridge.setPaused(value)
@@ -228,7 +230,7 @@ class AuraTrackStreamer(private val context: Context) {
                 // FLAC / WAV / DSD files go through the in-app decoder first (full bit depth, any rate, DSD support);
                 // null means "not one of those" and the platform decoder takes over exactly as before.
                 val finished = (if (nativeUri != null) decodeNative(deck, crossfadeMs, nativeUri) else null)
-                    ?: decodeOnce(deck, crossfadeMs, configureSource)
+                    ?: decodeGuarded(deck, crossfadeMs, configureSource, live = retries > 0)
                 if (!isActive) return@launch
                 if (finished) {
                     // Let the last decoded audio actually play before announcing the end (auto-next must not cut the tail).
@@ -267,6 +269,31 @@ class AuraTrackStreamer(private val context: Context) {
                 var waitedMs = 0L
                 while (isActive && waitedMs < back && NetWatch.epoch == epochBefore) { delay(200); waitedMs += 200 }   // a network switch retries at once
             }
+        }
+    }
+
+    /**
+     * Live streams only: MediaExtractor's network reads cannot be interrupted, so a server that accepts the connection and then goes
+     * silent would freeze playback forever. The decode runs as its own job; when it makes no progress for 15 s it is abandoned
+     * (the stuck read dies with its socket later) and the caller reconnects through the normal back-off path.
+     */
+    private suspend fun decodeGuarded(deck: Int, crossfadeMs: Int, configureSource: (MediaExtractor) -> Unit, live: Boolean): Boolean {
+        if (!live) return decodeOnce(deck, crossfadeMs, configureSource)
+        progressMs = System.currentTimeMillis()
+        val run = scope.async(Dispatchers.IO) { decodeOnce(deck, crossfadeMs, configureSource) }
+        try {
+            while (run.isActive) {
+                delay(1500)
+                val idle = System.currentTimeMillis() - progressMs
+                if (!isPaused && idle > 15_000L) {
+                    DiagLog.log("NET", "stream stalled for ${idle / 1000}s (connected but no data) — dropping it and reconnecting")
+                    run.cancel()
+                    return false
+                }
+            }
+            return run.await()
+        } finally {
+            if (run.isActive) run.cancel()
         }
     }
 
@@ -349,6 +376,7 @@ class AuraTrackStreamer(private val context: Context) {
             var pcm = FloatArray(8192 * 2)
 
             while (currentCoroutineContext().isActive && !outputDone) {
+                progressMs = System.currentTimeMillis()
                 val seek = pendingSeekMs
                 if (seek >= 0L) {
                     pendingSeekMs = -1L

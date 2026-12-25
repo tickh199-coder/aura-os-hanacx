@@ -489,6 +489,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                 Scaffold(
                     containerColor = Color.Transparent,
                     topBar = {
+                      Column {
                         AuraTopBar(
                             tokens = tokens,
                             panelAlpha = panelAlpha,
@@ -514,6 +515,19 @@ fun AuraRootApp(hwSr: Int = 48000) {
                             },
                             onOpenRadio = { currentTab = AuraTab.EXPLORE; exploreSub = ExploreSubTab.RADIO }
                         )
+                        // Streaming with no network: say so (the player is retrying by itself and resumes the moment the network returns).
+                        val netOnline = com.hanacx.aura.audio.NetWatch.online
+                        AnimatedVisibility(visible = !netOnline && activeRadio != null) {
+                            Box(
+                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
+                                    .clip(RoundedCornerShape(10.dp)).background(Color(0xFFF59E0B).copy(alpha = 0.18f))
+                                    .border(1.dp, Color(0xFFF59E0B).copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text("ออฟไลน์ — สถานีวิทยุรอสัญญาณเน็ต จะเล่นต่อเองเมื่อกลับมา", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                      }
                     },
                     bottomBar = {
                         Column(Modifier.navigationBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
