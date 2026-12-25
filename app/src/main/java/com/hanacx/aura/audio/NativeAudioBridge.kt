@@ -174,12 +174,12 @@ class AuraTrackStreamer(private val context: Context) {
 
     /** Pausing is done inside the native engine, so it is silent immediately instead of after the decoded look-ahead drains. */
     @Volatile var isPaused = false
-    /** Last time the live-stream decoder made progress; the stall guard drops a connection that is open but silent. */
-    @Volatile private var progressMs = 0L
         set(value) {
             field = value
             NativeAudioBridge.setPaused(value)
         }
+    /** Last time the live-stream decoder made progress; the stall guard drops a connection that is open but silent. */
+    @Volatile private var progressMs = 0L
     @Volatile var currentPositionMs = 0L
     @Volatile var durationMs = 0L
     @Volatile private var pendingSeekMs = -1L
