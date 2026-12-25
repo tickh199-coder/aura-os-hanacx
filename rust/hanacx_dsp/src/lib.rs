@@ -606,7 +606,10 @@ impl HanacxEngine {
         }
 
         if p.auto_preamp_on != 0 {
+            // auto_preamp_on: 1 = safe (cut by the highest boost anywhere), 2 = balanced (cut by the boost weighted by where
+            // music actually has energy, never less than 6 dB under the worst peak; the limiter catches the rare overshoot).
             let mut max_boost = 0.0_f64;
+            let (mut sum_w, mut sum_p) = (0.0_f64, 0.0_f64);
             let (lmin, lmax) = (20.0_f64.log10(), 20000.0_f64.log10());
             for i in 0..=48 {
                 let f = 10.0_f64.powf(lmin + (i as f64 / 48.0) * (lmax - lmin));
@@ -616,8 +619,16 @@ impl HanacxEngine {
                     if p.peq_bands[b].enabled != 0 { g += self.peq[b].mag_db(f, fs); }
                 }
                 if g > max_boost { max_boost = g; }
+                // music energy per log-frequency step: flat 40 Hz..4 kHz, falling 6 dB/oct outside
+                let w = if f < 40.0 { (f / 40.0).powi(2) } else if f > 4000.0 { (4000.0 / f).powi(2) } else { 1.0 };
+                sum_w += w;
+                sum_p += w * 10.0_f64.powf(g / 10.0);
             }
-            self.auto_preamp_db = if max_boost > 0.05 { -max_boost.min(18.0) } else { 0.0 };
+            let cut = if p.auto_preamp_on == 2 {
+                let rms = 10.0 * (sum_p / sum_w).log10();
+                rms.max(max_boost - 6.0).max(0.0)
+            } else { max_boost };
+            self.auto_preamp_db = if cut > 0.05 { -cut.min(18.0) } else { 0.0 };
         } else {
             self.auto_preamp_db = 0.0;
         }
@@ -1517,6 +1528,23 @@ mod tests {
         for i in 4800..9600 { let d = (on[i * 2] - off[i * 2]) as f64; err += d * d; }
         let rms_db = 10.0 * (err / 4800.0 + 1e-20).log10();
         assert!(rms_db < -85.0, "dither too loud: {rms_db} dB");
+    }
+
+    #[test]
+    fn balanced_auto_preamp_cuts_less_than_safe_but_never_below_peak_minus_6() {
+        let mut p = HanacxDspParams::default();
+        p.clarity_db = 9.0; p.mid_db = 4.5; p.auto_preamp_on = 1;
+        let mut safe = HanacxEngine::new(48000); safe.update_params(&p);
+        let safe_db = safe.auto_preamp_db;
+        p.auto_preamp_on = 2;
+        let mut bal = HanacxEngine::new(48000); bal.update_params(&p);
+        let bal_db = bal.auto_preamp_db;
+        assert!(safe_db < -5.0, "safe preamp should be a big cut, got {safe_db}");
+        assert!(bal_db > safe_db + 1.0, "balanced must cut less: {bal_db} vs {safe_db}");
+        assert!(bal_db <= safe_db + 6.001, "balanced must stay within 6 dB of safe: {bal_db} vs {safe_db}");
+        p.clarity_db = 0.0; p.mid_db = 0.0;
+        let mut flat = HanacxEngine::new(48000); flat.update_params(&p);
+        assert!(flat.auto_preamp_db.abs() < 0.06);
     }
 
     #[test]

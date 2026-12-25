@@ -128,6 +128,7 @@ object AuraPresetStorage {
     private fun encodeDspConfig(d: DspConfig): JSONObject = JSONObject().apply {
         put("bypass", d.bypass)
         put("autoPreampOn", d.autoPreampOn)
+        put("autoPreampBalanced", d.autoPreampBalanced)
         put("manualTrimDb", d.manualTrimDb.toDouble())
         put("bassDb", d.bassDb.toDouble())
         put("bassFreq", d.bassFreq.toDouble())
@@ -274,6 +275,7 @@ object AuraPresetStorage {
         return DspConfig(
             bypass = false,
             autoPreampOn = o.optBoolean("autoPreampOn", def.autoPreampOn),
+            autoPreampBalanced = o.optBoolean("autoPreampBalanced", def.autoPreampBalanced),
             manualTrimDb = o.optDouble("manualTrimDb", def.manualTrimDb.toDouble()).toFloat(),
             bassDb = o.optDouble("bassDb", def.bassDb.toDouble()).toFloat(),
             bassFreq = o.optDouble("bassFreq", def.bassFreq.toDouble()).toFloat(),

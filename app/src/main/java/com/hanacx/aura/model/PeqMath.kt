@@ -136,11 +136,24 @@ object PeqMath {
         }
     }
 
-    /** Auto-preamp the engine would apply: minus the highest boost of the chain (capped at 18 dB). */
+    /** Auto-preamp the engine would apply (same rule as the Rust core): "safe" = minus the highest boost (cap 18 dB); "balanced" = minus the boost
+     *  weighted by typical music energy, never less than 6 dB under the worst peak. */
     fun autoPreampDb(dsp: DspConfig, fs: Double = 48000.0): Float {
         val r = response(dsp, 49, fs)
         val peak = r.maxOrNull() ?: 0f
-        return if (peak > 0.05f) -min(peak, 18f) else 0f
+        var cut = peak
+        if (dsp.autoPreampBalanced) {
+            var sw = 0.0; var sp = 0.0
+            val lmin = Math.log10(20.0); val lmax = Math.log10(20000.0)
+            for (i in r.indices) {
+                val f = Math.pow(10.0, lmin + i.toDouble() / (r.size - 1) * (lmax - lmin))
+                val w = if (f < 40.0) (f / 40.0) * (f / 40.0) else if (f > 4000.0) (4000.0 / f) * (4000.0 / f) else 1.0
+                sw += w; sp += w * Math.pow(10.0, r[i] / 10.0)
+            }
+            val rms = (10.0 * Math.log10(sp / sw)).toFloat()
+            cut = maxOf(rms, peak - 6f, 0f)
+        }
+        return if (cut > 0.05f) -min(cut, 18f) else 0f
     }
 }
 

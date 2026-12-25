@@ -210,6 +210,8 @@ data class StemChannel(val label: String, val gainDb: Float = 0f, val mute: Bool
 data class DspConfig(
     val bypass: Boolean = false,
     val autoPreampOn: Boolean = true,
+    /** false: cut by the highest boost anywhere (never clips). true: cut by the boost weighted by where music has energy (louder; the limiter catches rare overshoot). */
+    val autoPreampBalanced: Boolean = false,
     val manualTrimDb: Float = 0f,
     val bassDb: Float = 0f,
     val bassFreq: Float = 85f,
@@ -309,7 +311,7 @@ data class DspConfig(
         fun put(v: Float) { out[k++] = v }
         fun putB(b: Boolean) { out[k++] = if (b) 1f else 0f }
 
-        putB(bypass); putB(autoPreampOn); put(manualTrimDb)
+        putB(bypass); put(if (!autoPreampOn) 0f else if (autoPreampBalanced) 2f else 1f); put(manualTrimDb)
         put(bassDb); put(bassFreq); put(midDb); put(trebleDb); put(mudCutDb); put(clarityDb)
         // Sibilance Guard = a stronger, earlier-acting use of the real 6.5 kHz de-esser (on even if the main switch is off).
         val guard = sibilanceGuard

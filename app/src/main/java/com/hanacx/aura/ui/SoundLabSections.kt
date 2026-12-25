@@ -747,6 +747,27 @@ private fun ToneAnd32PeqSection(
             }
             Switch(checked = dsp.autoPreampOn, onCheckedChange = { onUpdateDsp(dsp.copy(autoPreampOn = it)) })
         }
+        if (dsp.autoPreampOn) {
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(false to "ปลอดภัย (กันแตกสุด)", true to "สมดุล (ดังขึ้น)").forEach { (bal, lbl) ->
+                    val sel = dsp.autoPreampBalanced == bal
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                            .background(if (sel) tokens.accent else tokens.elevated)
+                            .border(1.dp, if (sel) tokens.accent else tokens.hairline, RoundedCornerShape(8.dp))
+                            .clickable { onUpdateDsp(dsp.copy(autoPreampBalanced = bal)) }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) { Text(lbl, color = if (sel) tokens.accentFg else tokens.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                }
+            }
+            Text(
+                if (dsp.autoPreampBalanced) "ลดเกนตามพลังงานเพลงจริง (ไม่ต่ำกว่ายอดสูงสุด −6 dB) ดังกว่า ลิมิตเตอร์ช่วยกันแตกถ้ามีช่วงเกิน"
+                else "ลดเกนเท่ายอดการยกเสียงสูงสุดทุกความถี่ รับรองไม่แตก แต่เสียงรวมอาจเบาถ้ายกหลายจุด",
+                color = tokens.textMuted, fontSize = 10.sp, lineHeight = 14.sp
+            )
+        }
     }
 
     ProCard("True 32-Band Parametric EQ", "64-bit TDF-II Biquad • ลากบนกราฟหรือปรับละเอียดรายจุดได้", tokens, alpha) {

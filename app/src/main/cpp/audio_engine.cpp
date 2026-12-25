@@ -620,7 +620,7 @@ JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_updateDspVec
     HanacxDspParams p{};
     int k = 0;
     p.bypass            = v[k++] > 0.5f ? 1u : 0u;
-    p.auto_preamp_on    = v[k++] > 0.5f ? 1u : 0u;
+    p.auto_preamp_on    = v[k] > 1.5f ? 2u : (v[k] > 0.5f ? 1u : 0u); ++k;   // 0 off, 1 safe, 2 balanced
     p.manual_trim_db    = v[k++];
     p.bass_db           = v[k++];
     p.bass_freq         = v[k++];
