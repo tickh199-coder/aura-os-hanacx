@@ -7,12 +7,12 @@ The owner has given standing permission to choose upgrades (UI or audio quality/
 - Work only on branch `claude/phase1-audio-fixes`. Never push to `main`.
 - No Kotlin/NDK on the dev box: Kotlin, C++ and CMake are verified only by GitHub Actions
   (`gh run list -R tickh199-coder/aura-os-hanacx --branch claude/phase1-audio-fixes -L 1 --json status,conclusion`; failures: `gh run view <id> --log-failed | grep "e: "`).
-- Rust is testable locally: `cd rust/hanacx_dsp && cargo test --release` (18 tests; keep them green). g++ works for standalone C++ harnesses (see `app/src/main/cpp/tests`).
+- Rust is testable locally: `cd rust/hanacx_dsp && cargo test --release` (20 tests; keep them green). g++ works for standalone C++ harnesses (see `app/src/main/cpp/tests`).
 - Commit trailers: `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` and `Claude-Session: <session url>`.
 - Nothing has been verified on a real device by the author: say so when reporting, and prefer changes that add diagnostics for the next report.
 
 ## Hard constraints (each one bit us before)
-- DSP parameter vector: `DspConfig.toNativeVector()` (AuraState.kt) must stay in lock-step with the `kVec` parser in `audio_engine.cpp` and the `#[repr(C)] HanacxDspParams` in Rust; `sizeof` is asserted in `hanacx_ffi.hpp` and a Rust test. Currently 273 floats / 1088 bytes. Telemetry is 192 floats (index map in AuraState.kt `EngineTelemetry`).
+- DSP parameter vector: `DspConfig.toNativeVector()` (AuraState.kt) must stay in lock-step with the `kVec` parser in `audio_engine.cpp` and the `#[repr(C)] HanacxDspParams` in Rust; `sizeof` is asserted in `hanacx_ffi.hpp` and a Rust test. Currently 290 floats / 1156 bytes (last additions: kick sidechain 17 floats before captureLatencyMode). Telemetry is 192 floats (index map in AuraState.kt `EngineTelemetry`; 123 resonance cut, 124-126 kick-sidechain GR per band, 127 kick hit).
 - `auto_preamp_on` is 0 off / 1 safe / 2 balanced.
 - Package `com.hanacx.aura.ui` shadows `Text`, `Switch`, `Slider` with local versions: never import material3's there. `SwitchRow` in ThemeAndRadio.kt is private.
 - Inside `graphicsLayer {}` use `this.alpha` when a parameter named `alpha` exists. `android.util.LruCache` uses `put/get`. In `NativeAudioBridge.kt` a `private set` must stay directly under its property.
