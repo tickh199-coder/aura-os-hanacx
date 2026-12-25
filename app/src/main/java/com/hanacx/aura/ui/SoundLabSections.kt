@@ -1044,6 +1044,8 @@ private fun DynamicsFullRackSection(
         }
     }
 
+    KickSidechainCard(dsp, telemetry, tokens, alpha, onUpdateDsp)
+
     ProCard("Glue Bus Compressor & 3-Band LR4", "ประสานความแน่นของมิกซ์และแยกย่าน Linkwitz-Riley 4th Order", tokens, alpha) {
         ProGainReductionBar("GLUE BUS GR", telemetry.glueGrDb, 12f, tokens)
         DspSliderRow("Glue Amount", dsp.gluePct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(gluePct = it)) }

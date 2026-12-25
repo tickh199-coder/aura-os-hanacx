@@ -57,7 +57,9 @@ data class EngineTelemetry(
     val deqDg2: Float = 0f,
     val deqDg3: Float = 0f,
     val autoNormDb: Float = 0f,
-    val resoCutDb: Float = 0f
+    val resoCutDb: Float = 0f,
+    /** Kick sidechain gain reduction per band (dB, <= 0) and the kick-hit flash (1 on a hit, decays in ~80 ms). */
+    val kickGr0: Float = 0f, val kickGr1: Float = 0f, val kickGr2: Float = 0f, val kickHit: Float = 0f
 ) {
     val abLoudnessDeltaDb: Float
         get() = if (lufsS > -65f && lufsSrcS > -65f) (lufsS - lufsSrcS).coerceIn(-12f, 12f) else 0f
@@ -71,7 +73,7 @@ data class EngineTelemetry(
                 bassE = t[11], midE = t[12], highE = t[13], preAmpDb = t[14], faultBypass = t[15] > 0.5f,
                 truePeakDb = t[112], crestFactorDb = t[113], lufsSrcS = t[114],
                 mbGrLow = t[115], mbGrMid = t[116], mbGrHigh = t[117],
-                deqDg0 = t[118], deqDg1 = t[119], deqDg2 = t[120], deqDg3 = t[121], autoNormDb = t[122], resoCutDb = t[123]
+                deqDg0 = t[118], deqDg1 = t[119], deqDg2 = t[120], deqDg3 = t[121], autoNormDb = t[122], resoCutDb = t[123], kickGr0 = t[124], kickGr1 = t[125], kickGr2 = t[126], kickHit = t[127]
             )
         }
     }
@@ -297,6 +299,14 @@ data class DspConfig(
     val resoOn: Boolean = false,
     val resoDepthDb: Float = 6f,
     val resoSensPct: Float = 50f,
+    /** Kick sidechain: the kick is found inside the mix and each of three bands (low / mid / high) is ducked on its own curve. */
+    val kickOn: Boolean = false,
+    val kickSensPct: Float = 55f,
+    /** ms the kick's own click is let through before ducking starts. */
+    val kickPassMs: Float = 6f,
+    val kickX1Hz: Float = 150f,
+    val kickX2Hz: Float = 2500f,
+    val kickBands: List<KickBand> = listOf(KickBand(-9f, 1.5f, 40f, 160f), KickBand(-3f, 2f, 30f, 110f), KickBand(0f, 2f, 20f, 80f)),
     /** App-capture jitter buffer range: 0 balanced, 1 low latency, 2 stable. */
     val captureLatencyMode: Int = 0,
     val stemLoHz: Float = 220f,
@@ -306,7 +316,7 @@ data class DspConfig(
     )
 ) {
     fun toNativeVector(): FloatArray {
-        val out = FloatArray(62 + 32 * 5 + 4 * 8 + 4 * 3 + 7) // 273 floats exact
+        val out = FloatArray(62 + 32 * 5 + 4 * 8 + 4 * 3 + 7 + 17) // 290 floats exact
         var k = 0
         fun put(v: Float) { out[k++] = v }
         fun putB(b: Boolean) { out[k++] = if (b) 1f else 0f }
@@ -346,10 +356,19 @@ data class DspConfig(
         put(stemLoHz); put(stemHiHz)
         put(ditherMode.toFloat())
         putB(resoOn); put(resoDepthDb); put(9f - 0.07f * resoSensPct)
+        putB(kickOn); put(kickSensPct); put(kickPassMs); put(kickX1Hz); put(kickX2Hz)
+        val kb = if (kickBands.size >= 3) kickBands else kickBands + List(3 - kickBands.size) { KickBand(0f, 2f, 20f, 80f) }
+        for (b in 0 until 3) put(kb[b].depthDb)
+        for (b in 0 until 3) put(kb[b].atkMs)
+        for (b in 0 until 3) put(kb[b].holdMs)
+        for (b in 0 until 3) put(kb[b].relMs)
         put(captureLatencyMode.toFloat())
         return out
     }
 }
+
+/** One band of the kick sidechain: depth (dB, <= 0), attack, hold and release in ms. */
+data class KickBand(val depthDb: Float, val atkMs: Float, val holdMs: Float, val relMs: Float)
 
 data class AuraPreset(val name: String, val cat: String, val badge: String, val desc: String, val dsp: DspConfig)
 

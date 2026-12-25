@@ -209,7 +209,7 @@ object AuraPresetStorage {
                 })
             }
         })
-        put("ditherMode", d.ditherMode); put("resoOn", d.resoOn); put("resoDepthDb", d.resoDepthDb.toDouble()); put("resoSensPct", d.resoSensPct.toDouble()); put("capLat", d.captureLatencyMode); put("stemLoHz", d.stemLoHz.toDouble()); put("stemHiHz", d.stemHiHz.toDouble())
+        put("ditherMode", d.ditherMode); put("kick", org.json.JSONObject().apply { put("on", d.kickOn); put("sens", d.kickSensPct.toDouble()); put("pass", d.kickPassMs.toDouble()); put("x1", d.kickX1Hz.toDouble()); put("x2", d.kickX2Hz.toDouble()); put("bands", org.json.JSONArray().apply { d.kickBands.forEach { kb -> put(org.json.JSONObject().put("d", kb.depthDb.toDouble()).put("a", kb.atkMs.toDouble()).put("h", kb.holdMs.toDouble()).put("r", kb.relMs.toDouble())) } }) }); put("resoOn", d.resoOn); put("resoDepthDb", d.resoDepthDb.toDouble()); put("resoSensPct", d.resoSensPct.toDouble()); put("capLat", d.captureLatencyMode); put("stemLoHz", d.stemLoHz.toDouble()); put("stemHiHz", d.stemHiHz.toDouble())
         put("stems", JSONArray().apply {
             d.stems.forEach { st ->
                 put(JSONObject().apply {
@@ -343,6 +343,18 @@ object AuraPresetStorage {
             stems = stems,
             ditherMode = o.optInt("ditherMode", def.ditherMode).coerceIn(0, 2),
             resoOn = o.optBoolean("resoOn", def.resoOn),
+            kickOn = o.optJSONObject("kick")?.optBoolean("on", false) ?: def.kickOn,
+            kickSensPct = (o.optJSONObject("kick")?.optDouble("sens", def.kickSensPct.toDouble()) ?: def.kickSensPct.toDouble()).toFloat().coerceIn(0f, 100f),
+            kickPassMs = (o.optJSONObject("kick")?.optDouble("pass", def.kickPassMs.toDouble()) ?: def.kickPassMs.toDouble()).toFloat().coerceIn(0f, 25f),
+            kickX1Hz = (o.optJSONObject("kick")?.optDouble("x1", def.kickX1Hz.toDouble()) ?: def.kickX1Hz.toDouble()).toFloat().coerceIn(60f, 400f),
+            kickX2Hz = (o.optJSONObject("kick")?.optDouble("x2", def.kickX2Hz.toDouble()) ?: def.kickX2Hz.toDouble()).toFloat().coerceIn(500f, 9000f),
+            kickBands = o.optJSONObject("kick")?.optJSONArray("bands")?.let { arr ->
+                (0 until minOf(3, arr.length())).map { i ->
+                    val b = arr.getJSONObject(i); val d0 = def.kickBands[i]
+                    KickBand(b.optDouble("d", d0.depthDb.toDouble()).toFloat().coerceIn(-24f, 0f), b.optDouble("a", d0.atkMs.toDouble()).toFloat().coerceIn(0.3f, 100f),
+                        b.optDouble("h", d0.holdMs.toDouble()).toFloat().coerceIn(0f, 400f), b.optDouble("r", d0.relMs.toDouble()).toFloat().coerceIn(10f, 1500f))
+                }.let { l -> if (l.size == 3) l else def.kickBands }
+            } ?: def.kickBands,
             resoDepthDb = o.optDouble("resoDepthDb", def.resoDepthDb.toDouble()).toFloat().coerceIn(0f, 12f),
             resoSensPct = o.optDouble("resoSensPct", def.resoSensPct.toDouble()).toFloat().coerceIn(0f, 100f),
             captureLatencyMode = o.optInt("capLat", def.captureLatencyMode).coerceIn(0, 2),

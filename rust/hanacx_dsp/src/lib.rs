@@ -117,6 +117,17 @@ pub struct HanacxDspParams {
     pub reso_on: f32,
     pub reso_depth_db: f32,
     pub reso_thr_db: f32,
+    /// Kick-triggered sidechain ducker, 3 bands (LR4 split at x1/x2): on flag, detector sensitivity %, ms the kick's own click is
+    /// let through before ducking starts, crossovers in Hz, then per band (low, mid, high) depth dB (<= 0), attack ms, hold ms, release ms.
+    pub kick_on: f32,
+    pub kick_sens: f32,
+    pub kick_pass_ms: f32,
+    pub kick_x1: f32,
+    pub kick_x2: f32,
+    pub kick_depth_db: [f32; 3],
+    pub kick_atk_ms: [f32; 3],
+    pub kick_hold_ms: [f32; 3],
+    pub kick_rel_ms: [f32; 3],
 }
 
 impl Default for HanacxDspParams {
@@ -156,6 +167,9 @@ impl Default for HanacxDspParams {
         p.crossfeed_fc = 700.0;
         p.crossfeed_delay_us = 250.0;
         p.speaker_guard_hz = 10.0;
+        p.kick_sens = 55.0; p.kick_pass_ms = 6.0; p.kick_x1 = 150.0; p.kick_x2 = 2500.0;
+        p.kick_depth_db = [-9.0, -3.0, 0.0]; p.kick_atk_ms = [1.5, 2.0, 2.0];
+        p.kick_hold_ms = [40.0, 30.0, 20.0]; p.kick_rel_ms = [160.0, 110.0, 80.0];
         p.loud_target_lufs = -14.0;
         p.loud_max_boost_db = 9.0;
         p.peq_count = 10;
@@ -407,12 +421,119 @@ impl HallFdn {
     }
 }
 
+/// Kick-triggered sidechain ducker working per band. The kick is found inside the mix itself (30-140 Hz band, fast envelope against a slow one),
+/// every hit starts a timer, and each of three phase-coherent LR4 bands follows its own pass-through / attack / hold / release curve.
+/// "Pass-through" delays the start of the ducking by a few ms so the kick's click still arrives while the sustained bass/body under it is
+/// pushed away, which is what makes a mixed-down kick punch through instead of simply getting quieter.
+#[derive(Clone)]
+struct KickDuck {
+    det_lp: [Biquad64; 2], det_hp: Biquad64,
+    lp1: [Biquad64; 2], hp1: [Biquad64; 2], lp2: [Biquad64; 2], hp2: [Biquad64; 2],
+    ap_lp2: [Biquad64; 2], ap_hp2: [Biquad64; 2],
+    ef: f64, es: f64, since: f64, armed: bool,
+    ca_f: f64, cr_f: f64, ca_s: f64, cr_s: f64, ratio: f64, abs_thr: f64, refractory: f64, pass_s: f64,
+    hold_s: [f64; 3], rel_c: [f64; 3], atk_c: [f64; 3], depth: [f64; 3],
+    sh: [f64; 3], gain: [f64; 3], tick: u32,
+    gr_db: [f32; 3], hit: f32, hit_decay: f32,
+}
+
+impl KickDuck {
+    fn new() -> Self {
+        Self {
+            det_lp: [Biquad64::default(); 2], det_hp: Biquad64::default(),
+            lp1: [Biquad64::default(); 2], hp1: [Biquad64::default(); 2], lp2: [Biquad64::default(); 2], hp2: [Biquad64::default(); 2],
+            ap_lp2: [Biquad64::default(); 2], ap_hp2: [Biquad64::default(); 2],
+            ef: 0.0, es: 0.0, since: 1e9, armed: true,
+            ca_f: 0.0, cr_f: 0.0, ca_s: 0.0, cr_s: 0.0, ratio: 2.0, abs_thr: 0.01, refractory: 4000.0, pass_s: 0.0,
+            hold_s: [0.0; 3], rel_c: [0.0; 3], atk_c: [1.0; 3], depth: [0.0; 3],
+            sh: [0.0; 3], gain: [1.0; 3], tick: 0, gr_db: [0.0; 3], hit: 0.0, hit_decay: 0.9997,
+        }
+    }
+
+    fn configure(&mut self, p: &HanacxDspParams, fs: f64) {
+        let q = std::f64::consts::FRAC_1_SQRT_2;
+        let x1 = (p.kick_x1 as f64).clamp(60.0, 400.0);
+        let x2 = (p.kick_x2 as f64).clamp(x1 * 2.0, 9000.0);
+        for f in self.lp1.iter_mut() { f.set(3, x1, 0.0, q, fs); }
+        for f in self.hp1.iter_mut() { f.set(4, x1, 0.0, q, fs); }
+        for f in self.lp2.iter_mut().chain(self.ap_lp2.iter_mut()) { f.set(3, x2, 0.0, q, fs); }
+        for f in self.hp2.iter_mut().chain(self.ap_hp2.iter_mut()) { f.set(4, x2, 0.0, q, fs); }
+        for f in self.det_lp.iter_mut() { f.set(3, 140.0, 0.0, q, fs); }
+        self.det_hp.set(4, 30.0, 0.0, q, fs);
+        let c = |ms: f64| 1.0 - (-1.0 / (fs * ms / 1000.0)).exp();
+        self.ca_f = c(0.5); self.cr_f = c(25.0); self.ca_s = c(40.0); self.cr_s = c(350.0);
+        let sens = (p.kick_sens as f64).clamp(0.0, 100.0);
+        self.ratio = 1.0 + (100.0 - sens) * 0.03;                       // 1.0 (touchy) .. 4.0 (only clear hits)
+        self.abs_thr = 10.0_f64.powf((-26.0 - sens * 0.16) / 20.0);     // -26 dBFS .. -42 dBFS on the 30-140 Hz band
+        self.refractory = fs * 0.09;
+        self.pass_s = (p.kick_pass_ms as f64).clamp(0.0, 25.0) * fs / 1000.0;
+        for b in 0..3 {
+            self.hold_s[b] = (p.kick_hold_ms[b] as f64).clamp(0.0, 400.0) * fs / 1000.0;
+            self.rel_c[b] = 1.0 / ((p.kick_rel_ms[b] as f64).clamp(10.0, 1500.0) * fs / 1000.0);
+            // coefficient per 4-sample control step
+            self.atk_c[b] = 1.0 - (-4.0 / ((p.kick_atk_ms[b] as f64).clamp(0.3, 100.0) * fs / 1000.0)).exp();
+            self.depth[b] = -(p.kick_depth_db[b] as f64).abs().min(24.0);
+        }
+        self.hit_decay = (-1.0 / (fs * 0.08)).exp() as f32;
+    }
+
+    #[inline]
+    fn process(&mut self, l: f64, r: f64) -> (f64, f64) {
+        // --- kick detector (mono, 30-140 Hz)
+        let m = 0.5 * (l + r);
+        let d0 = self.det_lp[0].process_mono(m);
+        let d1 = self.det_lp[1].process_mono(d0);
+        let d = self.det_hp.process_mono(d1).abs();
+        self.ef += (d - self.ef) * if d > self.ef { self.ca_f } else { self.cr_f };
+        self.es += (d - self.es) * if d > self.es { self.ca_s } else { self.cr_s };
+        self.since += 1.0;
+        if self.armed && self.ef > self.es * self.ratio && self.ef > self.abs_thr && self.since > self.refractory {
+            self.since = 0.0; self.armed = false; self.hit = 1.0;
+        }
+        if self.ef < self.es * 1.15 { self.armed = true; }
+        self.hit *= self.hit_decay;
+
+        // --- per-band ducking curves, refreshed every 4 samples
+        self.tick = self.tick.wrapping_add(1);
+        if (self.tick & 3) == 0 {
+            let u0 = self.since - self.pass_s;
+            for b in 0..3 {
+                let shape = if u0 < 0.0 { 0.0 } else if u0 < self.hold_s[b] { 1.0 } else { (-(u0 - self.hold_s[b]) * self.rel_c[b]).exp() };
+                let c = if shape > self.sh[b] { self.atk_c[b] } else { 0.25 };
+                self.sh[b] += (shape - self.sh[b]) * c;
+                let g_db = self.depth[b] * self.sh[b];
+                self.gain[b] = if g_db > -0.01 { 1.0 } else { 10.0_f64.powf(g_db / 20.0) };
+                self.gr_db[b] = g_db as f32;
+            }
+        }
+
+        // --- LR4 three-band split, low band all-pass-matched to the second crossover so the bands re-sum flat
+        let (mut ll, mut lr) = self.lp1[0].process(l, r);
+        (ll, lr) = self.lp1[1].process(ll, lr);
+        let (mut hl, mut hr) = self.hp1[0].process(l, r);
+        (hl, hr) = self.hp1[1].process(hl, hr);
+        let (mut ml, mut mr) = self.lp2[0].process(hl, hr);
+        (ml, mr) = self.lp2[1].process(ml, mr);
+        let (mut tl, mut tr) = self.hp2[0].process(hl, hr);
+        (tl, tr) = self.hp2[1].process(tl, tr);
+        let (mut al, mut ar) = self.ap_lp2[0].process(ll, lr);
+        (al, ar) = self.ap_lp2[1].process(al, ar);
+        let (mut bl, mut br) = self.ap_hp2[0].process(ll, lr);
+        (bl, br) = self.ap_hp2[1].process(bl, br);
+        let (lo_l, lo_r) = (al + bl, ar + br);
+        (lo_l * self.gain[0] + ml * self.gain[1] + tl * self.gain[2],
+         lo_r * self.gain[0] + mr * self.gain[1] + tr * self.gain[2])
+    }
+}
+
+
 pub struct HanacxEngine {
     dither_rng: u32,
     dither_hold: u32,
     reso: [Biquad64; RESO_N],
     reso_cut: [f64; RESO_N],
     reso_applied: [f64; RESO_N],
+    kick: KickDuck,
     reso_max_cut: f32,
     fs: f64,
     params: HanacxDspParams,
@@ -507,7 +628,7 @@ impl HanacxEngine {
             pre_bp: [Biquad64::default(); PRE_BANDS], pre_env: [0.0; PRE_BANDS],
             spec_fc: [0.0; SPEC_BANDS], spec_ca: [0.0; SPEC_BANDS], spec_cr: [0.0; SPEC_BANDS],
             dither_rng: 0x9E37_79B9, dither_hold: 0,
-            reso: [Biquad64::default(); RESO_N], reso_cut: [0.0; RESO_N], reso_applied: [0.0; RESO_N], reso_max_cut: 0.0,
+            reso: [Biquad64::default(); RESO_N], reso_cut: [0.0; RESO_N], reso_applied: [0.0; RESO_N], reso_max_cut: 0.0, kick: KickDuck::new(),
             fault_bypass: false, ir: None, ir_on: false, ir_mix: 1.0, ir_wet_gain: 1.0,
         };
 
@@ -597,6 +718,7 @@ impl HanacxEngine {
         self.treble.set(2, 10000.0, p.treble_db as f64, SQRT_2 * 0.5, fs);
         self.clarity.set(0, 2800.0, p.clarity_db as f64, 1.25, fs);
         self.set_stem_crossovers(p.stem_lo_hz as f64, p.stem_hi_hz as f64);
+        self.kick.configure(p, fs);
 
         let cnt = (p.peq_count as usize).min(MAX_PEQ_BANDS);
         for i in 0..cnt {
@@ -686,6 +808,7 @@ impl HanacxEngine {
         let fs = self.fs;
         let bypassed = p.bypass != 0 || self.fault_bypass;
         // keep running while any cut is still ringing out so switching it off never clicks
+        let kick_active = p.kick_on > 0.5 && !bypassed;
         let reso_active = p.reso_on > 0.5 || self.reso_applied.iter().any(|c| *c > 0.02);
         let dither_lsb: f32 = match p.dither_mode as u32 { 1 => 1.0 / 32768.0, 2 => 1.0 / 8388608.0, _ => 0.0 };
 
@@ -989,6 +1112,9 @@ impl HanacxEngine {
                     if ch == 0 { l += add; } else { r += add; }
                 }
             }
+            if kick_active {
+                (l, r) = self.kick.process(l, r);
+            }
             if glue_on {
                 self.glue_sc_hp[0] += glue_sa * (l - self.glue_sc_hp[0]);
                 self.glue_sc_hp[1] += glue_sa * (r - self.glue_sc_hp[1]);
@@ -1144,6 +1270,8 @@ impl HanacxEngine {
         }
         for i in 123..128 { out_tel[i] = 0.0; }
         out_tel[123] = self.reso_max_cut;
+        if kick_active { out_tel[124] = self.kick.gr_db[0]; out_tel[125] = self.kick.gr_db[1]; out_tel[126] = self.kick.gr_db[2]; out_tel[127] = self.kick.hit; }
+        else { out_tel[124] = 0.0; out_tel[125] = 0.0; out_tel[126] = 0.0; out_tel[127] = 0.0; }
         for j in 0..16 {
             out_tel[128 + j * 2] = scope_l[j];
             out_tel[128 + j * 2 + 1] = scope_r[j];
@@ -1485,7 +1613,7 @@ mod tests {
 
     #[test]
     fn params_layout_matches_cpp_header() {
-        assert_eq!(std::mem::size_of::<HanacxDspParams>(), 1088);
+        assert_eq!(std::mem::size_of::<HanacxDspParams>(), 1156);
     }
 
     #[test]
@@ -1574,5 +1702,72 @@ mod tests {
             e.process_block(&mut buf, 4800, &mut tel);
         }
         assert!(tel[123] < 1.5, "flat noise must not be suppressed, got {} dB", tel[123]);
+    }
+
+    fn kick_mix(fs: usize, secs: usize) -> Vec<f32> {
+        // steady 1 kHz (mid band) + 3 kHz (high band) + a 55 Hz kick every 500 ms with a 60 ms exponential decay
+        (0..fs * secs).flat_map(|i| {
+            let t = i as f32 / fs as f32;
+            let ph = (t % 0.5) as f32;
+            let kick = if ph < 0.25 { (-ph * 45.0).exp() * (2.0 * std::f32::consts::PI * (55.0 + 80.0 * (-ph * 60.0).exp()) * ph).sin() * 0.7 } else { 0.0 };
+            let v = kick + 0.12 * (2.0 * std::f32::consts::PI * 1000.0 * t).sin() + 0.05 * (2.0 * std::f32::consts::PI * 3000.0 * t).sin();
+            [v, v]
+        }).collect()
+    }
+
+    fn amp_at(buf: &[f32], fs: usize, f: f32, from_s: f32, len_s: f32) -> f32 {
+        let a = (from_s * fs as f32) as usize; let n = (len_s * fs as f32) as usize;
+        let (mut sc, mut ss) = (0.0f64, 0.0f64);
+        for i in a..a + n {
+            let ph = 2.0 * std::f64::consts::PI * f as f64 * i as f64 / fs as f64;
+            sc += buf[i * 2] as f64 * ph.cos(); ss += buf[i * 2] as f64 * ph.sin();
+        }
+        (2.0 * (sc * sc + ss * ss).sqrt() / n as f64) as f32
+    }
+
+    #[test]
+    fn kick_sidechain_ducks_only_the_band_that_is_set_and_only_after_a_kick() {
+        let fs = 48000usize;
+        let mut p = HanacxDspParams::default();
+        p.dither_mode = 0.0; p.auto_preamp_on = 0; p.kick_on = 1.0; p.kick_pass_ms = 0.0;
+        p.kick_depth_db = [0.0, -12.0, 0.0]; p.kick_hold_ms = [30.0, 60.0, 30.0]; p.kick_rel_ms = [100.0, 100.0, 100.0];
+        let mut e = HanacxEngine::new(fs as u32);
+        e.update_params(&p);
+        let mut tel = [0.0f32; TELEMETRY_LEN];
+        let mut sig = kick_mix(fs, 4);
+        let mut out = Vec::with_capacity(sig.len());
+        let mut max_hit = 0.0f32; let mut min_mid = 0.0f32;
+        for ch in sig.chunks_mut(2 * 480) {
+            let n = ch.len() / 2;
+            e.process_block(ch, n, &mut tel);
+            max_hit = max_hit.max(tel[127]); min_mid = min_mid.min(tel[125]);
+            out.extend_from_slice(ch);
+        }
+        assert!(max_hit > 0.5, "kick detector never fired");
+        assert!(min_mid < -6.0, "mid band should have been pushed down, got {min_mid} dB");
+        // kicks land at t = 0.5 k. 1 kHz right after the kick (20..80 ms) vs just before the next one (400..480 ms)
+        let after = amp_at(&out, fs, 1000.0, 2.02, 0.06);
+        let before = amp_at(&out, fs, 1000.0, 2.40, 0.08);
+        assert!(after < before * 0.5, "1 kHz must dip after a kick: after={after} before={before}");
+        // the band that is not ducked keeps its level
+        let hi_after = amp_at(&out, fs, 3000.0, 2.02, 0.06);
+        let hi_before = amp_at(&out, fs, 3000.0, 2.40, 0.08);
+        assert!((hi_after / hi_before - 1.0).abs() < 0.25, "3 kHz must not be ducked: {hi_after} vs {hi_before}");
+    }
+
+    #[test]
+    fn kick_sidechain_with_zero_depth_is_transparent_in_level() {
+        let fs = 48000usize;
+        let mut p = HanacxDspParams::default();
+        p.dither_mode = 0.0; p.auto_preamp_on = 0; p.kick_on = 1.0; p.kick_depth_db = [0.0; 3];
+        let mut e = HanacxEngine::new(fs as u32);
+        e.update_params(&p);
+        let mut tel = [0.0f32; TELEMETRY_LEN];
+        let src = kick_mix(fs, 2);
+        let mut sig = src.clone();
+        for ch in sig.chunks_mut(2 * 480) { let n = ch.len() / 2; e.process_block(ch, n, &mut tel); }
+        let rms = |b: &[f32]| (b.iter().skip(48000).map(|x| (*x as f64).powi(2)).sum::<f64>() / (b.len() - 48000) as f64).sqrt();
+        let d = 20.0 * (rms(&sig) / rms(&src)).log10();
+        assert!(d.abs() < 0.5, "band split must re-sum flat, level changed by {d} dB");
     }
 }
