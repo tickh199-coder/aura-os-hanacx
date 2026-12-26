@@ -192,6 +192,28 @@ inline bool queryClockRanges(int fd, Info& info) {
 
 // ---------------------------------------------------------------------------------------------------- the stream
 
+/** One stereo frame of decoded float samples -> the DAC's sample container (channels beyond 2 are silent). */
+inline void packFrame(uint8_t* o, const Alt& alt, float l, float r) {
+    const int ss = alt.subslot;
+    for (int c = 0; c < alt.channels; ++c, o += ss) {
+        if (c > 1) { std::memset(o, 0, ss); continue; }
+        const float v = c == 0 ? l : r;
+        if (alt.flt && ss == 4) { std::memcpy(o, &v, 4); continue; }
+        const double x = std::isfinite(v) ? static_cast<double>(v) : 0.0;
+        // Decoded integer PCM maps to float as n / 2^(bits-1); the inverse here gives back the exact original samples.
+        const int bits = std::min(alt.bits, ss * 8);
+        const double scale = static_cast<double>(1ull << (bits - 1));
+        long long q = std::llrint(x * scale);
+        const long long hi = (1ll << (bits - 1)) - 1, lo = -(1ll << (bits - 1));
+        q = std::clamp(q, lo, hi);
+        if (ss == 4) q <<= (32 - bits);           // left-justified in a 32-bit slot
+        else if (ss == 3 && bits < 24) q <<= (24 - bits);
+        else if (ss == 2 && bits < 16) q <<= (16 - bits);
+        for (int k = 0; k < ss; ++k) o[k] = static_cast<uint8_t>((q >> (8 * k)) & 0xff);
+    }
+}
+
+
 class Stream {
 public:
     using Render = std::function<void(float*, size_t)>;
@@ -435,25 +457,7 @@ private:
         u->buffer_length = static_cast<int>(w);
     }
 
-    void writeFrame(uint8_t* o, float l, float r) {
-        const int ss = alt_.subslot;
-        for (int c = 0; c < alt_.channels; ++c, o += ss) {
-            if (c > 1) { std::memset(o, 0, ss); continue; }
-            const float v = c == 0 ? l : r;
-            if (alt_.flt && ss == 4) { std::memcpy(o, &v, 4); continue; }
-            const double x = std::isfinite(v) ? static_cast<double>(v) : 0.0;
-            // Decoded integer PCM maps to float as n / 2^(bits-1); the inverse here gives back the exact original samples.
-            const int bits = std::min(alt_.bits, ss * 8);
-            const double scale = static_cast<double>(1ull << (bits - 1));
-            long long q = std::llrint(x * scale);
-            const long long hi = (1ll << (bits - 1)) - 1, lo = -(1ll << (bits - 1));
-            q = std::clamp(q, lo, hi);
-            if (ss == 4) q <<= (32 - bits);           // left-justified in a 32-bit slot
-            else if (ss == 3 && bits < 24) q <<= (24 - bits);
-            else if (ss == 2 && bits < 16) q <<= (16 - bits);
-            for (int k = 0; k < ss; ++k) o[k] = static_cast<uint8_t>((q >> (8 * k)) & 0xff);
-        }
-    }
+    void writeFrame(uint8_t* o, float l, float r) const { packFrame(o, alt_, l, r); }
 
     int fd_ = -1;
     bool opened_ = false, hs_ = true, useFb_ = false;

@@ -30,5 +30,29 @@ int main() {
     assert(info.alts[1].dsdRaw && !info.alts[1].pcm && info.alts[1].alt == 2);
     assert(info.ifaces.size() == 2);
     hx::usb::Alt r; r.rates = {44100, 176400}; assert(r.supports(176400) && !r.supports(48000));
+    // bit-exact container conversion: every 24-bit value must survive int -> float -> int
+    {
+        hx::usb::Alt a24in32; a24in32.channels = 2; a24in32.subslot = 4; a24in32.bits = 24; a24in32.pcm = true;
+        hx::usb::Alt a24in3 = a24in32; a24in3.subslot = 3;
+        hx::usb::Alt a16 = a24in32; a16.subslot = 2; a16.bits = 16;
+        hx::usb::Alt a32 = a24in32; a32.bits = 32;
+        uint8_t o[8];
+        for (int v : {-8388608, -8388607, -1, 0, 1, 12345, 8388606, 8388607}) {
+            const float f = static_cast<float>(v) / 8388608.0f;
+            hx::usb::packFrame(o, a24in32, f, -f);
+            int32_t L = int32_t(o[0] | (o[1] << 8) | (o[2] << 16) | (uint32_t(o[3]) << 24)); assert(L == v * 256);
+            hx::usb::packFrame(o, a24in3, f, f);
+            int32_t M = o[0] | (o[1] << 8) | (o[2] << 16); if (M & 0x800000) M -= 0x1000000; assert(M == v);
+        }
+        for (int v : {-32768, -1, 0, 1, 32767}) {
+            const float f = static_cast<float>(v) / 32768.0f;
+            hx::usb::packFrame(o, a16, f, f);
+            int16_t x = int16_t(o[0] | (o[1] << 8)); assert(x == v);
+        }
+        hx::usb::packFrame(o, a32, 1.0f, 0.5f);                      // +full scale clamps, 0.5 is exact
+        assert(o[0] == 0xff && o[3] == 0x7f);
+        hx::usb::packFrame(o, a24in3, 7.0f, std::nanf(""));          // out of range clamps, NaN is silence
+        assert(o[0] == 0xff && o[2] == 0x7f && o[3] == 0 && o[5] == 0);
+    }
     puts("usb descriptor parser OK");
 }

@@ -26,6 +26,12 @@ The owner has given standing permission to choose upgrades (UI or audio quality/
 - Radio: reconnect with back-off, `NetWatch`; a station that never played gives up after 4 tries.
 - The diagnostic report (Diagnostics.kt) is the main feedback channel: add a line there for anything new that could fail on device.
 
+## USB Audio Direct (own driver, experimental)
+- `cpp/usb_audio.hpp`: UAC1/UAC2 descriptor parser + usbfs isochronous output stream (feedback-endpoint clock sync). Host test: `g++ -std=c++20 app/src/main/cpp/tests/usb_desc_test.cpp` (parser + bit-exact packing). The streaming loop itself has NEVER run on a device.
+- Kotlin `audio/UsbDirect.kt` (permission, claims audio interfaces with force, runs `usbRun()` on an URGENT_AUDIO thread); `HiResDirect.applyRate` tries it first and falls back to the Android/Oboe path.
+- Engine: `startUsb` replaces the Oboe stream; `renderChunk` is called from the USB thread. `sharing_mode_` 2 = direct USB. Oboe stream must be stopped before claiming the DAC (its disconnect handler would reopen).
+- Next steps once a report shows the DAC's alternates: native DSD (UAC2 RAW_DATA alt, 32 DSD bits per slot, slot rate = DSD rate/32, so DSD128 = 176.4 kHz) or DoP64; hardware volume via feature unit.
+
 ## Backlog (pick by value; owner has not prioritised)
 Done: offline banner (radio only); live-stream stall guard (15 s without progress -> drop and reconnect; the stuck MediaExtractor read is abandoned, not interrupted).
 1. Offline banner for capture/library-over-network use cases; an on-screen "reconnecting #n" indicator.

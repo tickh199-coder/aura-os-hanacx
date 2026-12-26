@@ -115,8 +115,9 @@ object UsbDirect {
         if (!enabled.value) return -1
         val d = findDevice() ?: run { status.value = "ไม่พบ USB DAC"; return -1 }
         val um = ctx.getSystemService(Context.USB_SERVICE) as UsbManager
-        if (!um.hasPermission(d)) { withPermission(d) { }; return -1 }
+        if (!um.hasPermission(d)) { withPermission(d) { HiResDirect.onUsbLost() }; return -1 }
         stop()
+        NativeAudioBridge.stopEngine()    // close the Oboe stream first, or its disconnect handler would reopen the speaker route when we claim the DAC
         val c = um.openDevice(d) ?: run { status.value = "เปิด USB DAC ไม่ได้"; return -1 }
         val raw = c.rawDescriptors
         var claimed = true
