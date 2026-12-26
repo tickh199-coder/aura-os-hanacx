@@ -301,7 +301,21 @@ class AuraTrackStreamer(private val context: Context) {
     private suspend fun decodeNative(deck: Int, crossfadeMs: Int, uri: Uri): Boolean? {
         val fd = runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.detachFd() }.getOrNull() ?: return null
         val h = NativeDecoder.open(fd)
-        if (h == 0L) return null
+        if (h == 0L) {
+            // Say why a DSD file did not open instead of letting the platform decoder produce noise or silence.
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { ins ->
+                    val head = ByteArray(8192); val n = ins.read(head).coerceAtLeast(0)
+                    val magic = String(head, 0, minOf(4, n), Charsets.ISO_8859_1)
+                    if (magic == "DSD " || magic == "FRM8") {
+                        val dst = String(head, 0, n, Charsets.ISO_8859_1).contains("DST ")
+                        lastSourceInfo = if (dst) "DSD (DFF) ถูกบีบอัดแบบ DST — ตัวถอดรหัสในแอปยังไม่รองรับ" else "DSD เปิดไม่ได้ (ไฟล์เสียหายหรืออัตราไม่รองรับ)"
+                        sourceInfo = lastSourceInfo
+                    }
+                }
+            }
+            return null
+        }
         try {
             val info = IntArray(4)
             if (!NativeDecoder.info(h, info)) return null
