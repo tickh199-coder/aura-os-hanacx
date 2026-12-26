@@ -167,6 +167,8 @@ class AuraTrackStreamer(private val context: Context) {
     companion object {
         /** Last decoder description, for the diagnostic report ("FLAC · 96000 Hz · 2ch · 24-bit · in-app decoder"). */
         @Volatile var lastSourceInfo: String = ""
+        /** Decode speed of the in-app decoder: time per block against the real-time budget, ring-full waits. */
+        @Volatile var decodeStats: String = ""
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var decodeJob: Job? = null
@@ -328,7 +330,9 @@ class AuraTrackStreamer(private val context: Context) {
             HiResDirect.onSourceRate(rate)
             NativeAudioBridge.setActiveDeck(deck, crossfadeMs)
             val pcm = FloatArray(4096 * 2)
+            var statN = 0; var statSumNs = 0L; var statMaxNs = 0L; var statWaits = 0; var statLastLog = System.currentTimeMillis()
             while (currentCoroutineContext().isActive) {
+                progressMs = System.currentTimeMillis()
                 val seek = pendingSeekMs
                 if (seek >= 0L) {
                     pendingSeekMs = -1L
@@ -336,7 +340,10 @@ class AuraTrackStreamer(private val context: Context) {
                     NativeAudioBridge.clearDeck(deck)
                     NativeAudioBridge.setActiveDeck(deck, 0)
                 }
+                val t0 = System.nanoTime()
                 val n = NativeDecoder.read(h, pcm, 4096)
+                val dt = System.nanoTime() - t0
+                statN++; statSumNs += dt; if (dt > statMaxNs) statMaxNs = dt
                 if (n <= 0) return true
                 currentPositionMs = NativeDecoder.position(h) * 1000L / rate
                 var offset = 0
@@ -344,7 +351,15 @@ class AuraTrackStreamer(private val context: Context) {
                     val want = min(4096, n - offset)
                     val pushed = NativeAudioBridge.pushPcmDeck(deck, pcm, offset, want, rate)
                     offset += pushed
-                    if (pushed < want) delay(6)   // ring is full: the engine is playing it out
+                    if (pushed < want) { statWaits++; delay(6) }   // ring is full: the engine is playing it out
+                }
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - statLastLog >= 5000 && statN > 0) {
+                    val budgetMs = 4096_000.0 / rate
+                    val avg = statSumNs / statN / 1e6; val mx = statMaxNs / 1e6
+                    decodeStats = "avg %.2f ms, max %.2f ms per 4096-frame block (real-time budget %.1f ms → %.0fx faster than playback), ring-full waits %d".format(avg, mx, budgetMs, budgetMs / avg.coerceAtLeast(0.001), statWaits)
+                    if (mx > budgetMs * 0.8) DiagLog.log("DEC", "slow decode block: max %.1f ms vs budget %.1f ms".format(mx, budgetMs))
+                    statN = 0; statSumNs = 0; statMaxNs = 0; statWaits = 0; statLastLog = nowMs
                 }
             }
             return false

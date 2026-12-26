@@ -36,6 +36,8 @@ object HiResDirect {
     private var lastSrc = 0
     private var bpDevice: AudioDeviceInfo? = null
     private var deviceCb: AudioDeviceCallback? = null
+    /** Everything known about the USB DAC and why a bit-perfect request was or was not accepted (goes into the diagnostics report). */
+    @Volatile var detail: String = "(ยังไม่ได้ตรวจ)"
 
     private val attrs: AudioAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -89,12 +91,16 @@ object HiResDirect {
         var fmt = 0
         var bp = false
         var why = ""
+        val dbg = StringBuilder()
+        if (dev != null) describeDevice(am, dev, sr, dbg)
         if (dev == null) {
             why = "ไม่ได้ต่อ USB DAC — ข้าม DSP และเปิดสตรีมที่เรทของไฟล์ แต่ Android อาจรีแซมเปิลเองหลังแอป"
         } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             why = "ขอ Bit-Perfect ได้เฉพาะ Android 14 ขึ้นไป"
         } else {
-            val pick = runCatching { requestBitPerfect(am, dev, sr) }.getOrNull()
+            val res = runCatching { requestBitPerfect(am, dev, sr, dbg) }
+            res.exceptionOrNull()?.let { dbg.append("request threw: ${it.javaClass.simpleName}: ${it.message}\n") }
+            val pick = res.getOrNull()
             if (pick == null) {
                 why = "DAC นี้ไม่รองรับโหมด Bit-Perfect ของระบบ หรือระบบปฏิเสธคำขอ"
             } else {
@@ -119,12 +125,40 @@ object HiResDirect {
             if (why.isNotEmpty()) append("\n$why")
             dev?.productName?.toString()?.takeIf { it.isNotBlank() }?.let { append("\nอุปกรณ์: $it") }
         }
+        dbg.append("engine: requested=$rate Hz fmt=$fmt → opened=${if (hw > 0) hw else -1} Hz fmt=$actFmt exclusive=$excl\n")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && dev != null) {
+            val cur = runCatching { am.getPreferredMixerAttributes(attrs, dev) }.getOrNull()
+            dbg.append("system preferred mixer now: ${cur?.let { "${it.format.sampleRate} Hz enc=${it.format.encoding} behavior=${it.mixerBehavior}" } ?: "none"}\n")
+        }
+        detail = dbg.toString().trimEnd()
         DiagLog.log("DIRECT", status.value.replace('\n', ' '))
+    }
+
+    private fun describeDevice(am: AudioManager, dev: AudioDeviceInfo, sr: Int, out: StringBuilder) {
+        out.append("device: ${dev.productName} id=${dev.id} type=${dev.type} address=${dev.address}\n")
+        out.append("  rates=${dev.sampleRates.joinToString("/").ifEmpty { "any" }} channels=${dev.channelCounts.joinToString("/").ifEmpty { "?" }} encodings=${dev.encodings.joinToString("/") { encName(it) }.ifEmpty { "?" }}\n")
+        out.append("  source rate=$sr Hz, android=${Build.VERSION.SDK_INT}, rom=${Build.MANUFACTURER} ${Build.MODEL}\n")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val all = runCatching { am.getSupportedMixerAttributes(dev) }.getOrDefault(emptyList())
+            out.append("  mixer attributes supported: ${all.size}\n")
+            all.take(24).forEach {
+                out.append("    ${it.format.sampleRate} Hz ${encName(it.format.encoding)} ch=${Integer.bitCount(it.format.channelMask)} ${if (it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT) "BIT_PERFECT" else "DEFAULT"}\n")
+            }
+        }
+    }
+
+    private fun encName(e: Int) = when (e) {
+        AudioFormat.ENCODING_PCM_16BIT -> "pcm16"
+        AudioFormat.ENCODING_PCM_24BIT_PACKED -> "pcm24"
+        AudioFormat.ENCODING_PCM_32BIT -> "pcm32"
+        AudioFormat.ENCODING_PCM_FLOAT -> "float"
+        AudioFormat.ENCODING_PCM_8BIT -> "pcm8"
+        else -> "enc$e"
     }
 
     /** Returns (mixer rate, native format code) when the system accepted a bit-perfect mixer for [dev]. */
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    private fun requestBitPerfect(am: AudioManager, dev: AudioDeviceInfo, sr: Int): Pair<Int, Int>? {
+    private fun requestBitPerfect(am: AudioManager, dev: AudioDeviceInfo, sr: Int, dbg: StringBuilder): Pair<Int, Int>? {
         fun code(enc: Int) = when (enc) {
             AudioFormat.ENCODING_PCM_24BIT_PACKED -> 2
             AudioFormat.ENCODING_PCM_32BIT -> 3
@@ -136,7 +170,7 @@ object HiResDirect {
         fun pref(c: Int) = when (c) { 2 -> 0; 3 -> 1; 1 -> 2; else -> 3 }
         val cands = am.getSupportedMixerAttributes(dev)
             .filter { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT && code(it.format.encoding) >= 0 }
-        if (cands.isEmpty()) return null
+        if (cands.isEmpty()) { dbg.append("no BIT_PERFECT mixer attributes offered by this device\n"); return null }
         val best = cands.minWithOrNull(
             compareBy<AudioMixerAttributes>(
                 { val r = it.format.sampleRate; if (r == sr) 0 else if (r % sr == 0) 1 else 2 },
@@ -144,7 +178,9 @@ object HiResDirect {
                 { pref(code(it.format.encoding)) }
             )
         ) ?: return null
-        if (!am.setPreferredMixerAttributes(attrs, dev, best)) return null
+        val okSet = am.setPreferredMixerAttributes(attrs, dev, best)
+        dbg.append("setPreferredMixerAttributes(${best.format.sampleRate} Hz ${encName(best.format.encoding)}) → ${if (okSet) "accepted" else "REJECTED"}\n")
+        if (!okSet) return null
         return best.format.sampleRate to code(best.format.encoding)
     }
 
