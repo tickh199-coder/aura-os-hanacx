@@ -59,13 +59,17 @@ fun EqBars(color: Color, playing: Boolean, modifier: Modifier = Modifier) {
 /** Rounded cover with the thin colour ring of the web hero (ring colours come from the cover palette). */
 @Composable
 fun RingCover(art: ImageBitmap?, size: Dp, pal: List<Color>, tokens: AuraThemeTokens, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(size * 0.22f)
-    Box(modifier.size(size).clip(shape).background(tokens.elevated).border(1.dp, tokens.hairline, shape), contentAlignment = Alignment.Center) {
-        if (art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Icon(Icons.Rounded.Album, null, tint = tokens.textMuted, modifier = Modifier.size(size * 0.5f))
-        if (art != null) Canvas(Modifier.fillMaxSize()) {
-            val r = size.toPx() * 0.46f
-            drawCircle(Brush.sweepGradient(listOf(pal[0], pal[1], pal[2], pal[0]), center), r, center, style = Stroke(2.6.dp.toPx()))
+    // A true circle: round cover art inside one solid ring in the cover's own colour (no more circle drawn over a rounded square).
+    val ringW = (size.value * 0.05f).coerceIn(2f, 4f).dp
+    val ringColor = if (art != null) pal[0] else tokens.hairline
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = ringW.toPx()
+            drawCircle(ringColor, radius = (this.size.minDimension - w) / 2f, style = Stroke(w))
+        }
+        Box(Modifier.fillMaxSize().padding(ringW + 2.dp).clip(CircleShape).background(tokens.elevated), contentAlignment = Alignment.Center) {
+            if (art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else Icon(Icons.Rounded.Album, null, tint = tokens.textMuted, modifier = Modifier.size(size * 0.45f))
         }
     }
 }
