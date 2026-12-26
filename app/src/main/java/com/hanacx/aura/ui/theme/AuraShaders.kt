@@ -625,13 +625,27 @@ fun InteractivePeqCanvas(
             val ny = midY - (softDb(sb.gainDb) / 16f) * (size.height * 0.38f)
             val fTxt = if (sb.fc >= 1000f) "%.1f kHz".format(sb.fc / 1000f) else "${sb.fc.roundToInt()} Hz"
             val txt = "$fTxt  ${"%+.1f".format(sb.gainDb)} dB"
-            val bw = bubblePaint.measureText(txt) + 22f
-            val bh = 38f
+            val bw = bubblePaint.measureText(txt) + 26f
+            val bh = 40f
+            val rN = (if (skin != null) 12.dp else 7.5.dp).toPx()
+            // About 3 mm of clear air between the node and the bubble, so it never sits on the node or the curve it describes.
+            val gap = 20.dp.toPx()
             val bx = (nx - bw / 2f).coerceIn(6f, size.width - bw - 6f)
-            val by = (if (ny > bh + 34f) ny - bh - 26f else ny + 26f).coerceIn(6f, size.height - bh - 6f)
-            drawRoundRect(Color.Black.copy(alpha = 0.72f), Offset(bx, by), Size(bw, bh), androidx.compose.ui.geometry.CornerRadius(12f))
-            drawRoundRect(tokens.accent.copy(alpha = 0.9f), Offset(bx, by), Size(bw, bh), androidx.compose.ui.geometry.CornerRadius(12f), style = Stroke(1.2f))
-            drawContext.canvas.nativeCanvas.drawText(txt, bx + 11f, by + 26f, bubblePaint)
+            val above = ny - rN - gap - bh
+            val by = (if (above >= 6f) above else ny + rN + gap).coerceIn(6f, size.height - bh - 6f)
+            val tagTop = by < ny
+            val accent = tokens.accent
+            // leader line from the bubble to the node ring
+            val lx = nx.coerceIn(bx + 14f, bx + bw - 14f)
+            drawLine(accent.copy(alpha = 0.55f), Offset(lx, if (tagTop) by + bh else by), Offset(nx, if (tagTop) ny - rN - 2f else ny + rN + 2f), 1.4f)
+            drawCircle(accent, 2.6f, Offset(lx, if (tagTop) by + bh else by))
+            drawRoundRect(
+                Brush.verticalGradient(listOf(Color(0xFF14161F).copy(alpha = 0.86f), Color(0xFF07080D).copy(alpha = 0.9f)), startY = by, endY = by + bh),
+                Offset(bx, by), Size(bw, bh), androidx.compose.ui.geometry.CornerRadius(14f)
+            )
+            drawRoundRect(accent.copy(alpha = 0.9f), Offset(bx, by), Size(bw, bh), androidx.compose.ui.geometry.CornerRadius(14f), style = Stroke(1.4f))
+            drawRoundRect(Color.White.copy(alpha = 0.10f), Offset(bx + 3f, by + 3f), Size(bw - 6f, bh * 0.38f), androidx.compose.ui.geometry.CornerRadius(11f))
+            drawContext.canvas.nativeCanvas.drawText(txt, bx + 13f, by + 27f, bubblePaint)
         }
     }
 }

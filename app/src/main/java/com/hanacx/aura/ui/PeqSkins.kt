@@ -107,6 +107,8 @@ class PeqScene {
     private val a1 = Agent(true, "dragon"); private val a2 = Agent(false, "lantern")
     var time = 0f
     var sub = 0.25f
+    /** Screen density, remembered from the last draw so the spine length can be sized in dp. */
+    private var dens = 3f
     var w = 1f; var h = 1f
     var curveY: (Float) -> Float = { h * 0.5f }
     private var shootT = -1f; private var shootCool = 4f; private var shootY = 0.1f
@@ -148,10 +150,14 @@ class PeqScene {
         if (companion) stepAgent(a2, dt, speed)
     }
 
+    /** Spine segment length in px: koi ~60 dp long, dragon ~80 dp, whale ~100 dp, phoenix trail ~70 dp. */
+    private fun segLen(type: String) = dens * when (type) { "whale" -> 4.2f; "dragon" -> 4.6f; "koi" -> 3.5f; "phoenix" -> 4.0f; else -> 2.0f }
+
     private fun stepAgent(a: Agent, dt: Float, speed: Float) {
         if (!a.init) {
             a.x = w * (if (a.primary) 0.42f else 0.72f); a.y = h * 0.4f
-            for (i in 0 until 18) { a.sx[i] = a.x - i * 7f; a.sy[i] = a.y }
+            val seg0 = segLen(a.type)
+            for (i in 0 until 18) { a.sx[i] = a.x - i * seg0; a.sy[i] = a.y }
             a.init = true
         }
         val tx = w * 0.5f + cos(time * 0.55f * speed + (if (a.primary) 0f else 2.2f)) * (w * 0.32f)
@@ -165,7 +171,7 @@ class PeqScene {
         if (diff.isNaN()) diff = 0f
         a.angle += diff * min(1f, dt * 6f)
         a.sx[0] = a.x; a.sy[0] = a.y
-        val seg = if (a.type == "dragon") 7.5f else 6.2f
+        val seg = segLen(a.type)
         for (i in 1 until 18) {
             val dx = a.sx[i] - a.sx[i - 1]; val dy = a.sy[i] - a.sy[i - 1]
             val d = max(0.001f, hypot(dx, dy))
@@ -239,84 +245,8 @@ class PeqScene {
 
     private fun DrawScope.drawAgent(a: Agent, skin: PeqSkin) {
         if (!a.init) return
-        val u = density
-        val c1 = skin.colA1; val c2 = skin.colA2
-        val t = time
-        val body = a.type
-        if (body == "dragon" || body == "koi" || body == "whale") {
-            for (i in 17 downTo 0) {
-                val frac = 1f - i / 18f
-                val rad = (if (body == "whale") 14f else if (body == "dragon") 8.5f else 7f) * (0.25f + 0.85f * sin(frac * PI.toFloat() * 0.85f)) * u
-                drawCircle((if (i % 2 == 0) c1 else c2).copy(alpha = (0.25f + frac * 0.7f).coerceIn(0f, 1f)), max(1.5f * u, rad), Offset(a.sx[i], a.sy[i]))
-            }
-            withTransform({ translate(a.x, a.y); rotate(a.angle * 180f / PI.toFloat(), Offset.Zero); scale(u, u, Offset.Zero) }) {
-                drawOval(c2, Offset(-6f, -6.5f), Size(20f, 13f))
-                if (body == "dragon") {
-                    drawLine(c2, Offset(0f, -5f), Offset(-9f, -13f), 1.6f); drawLine(c2, Offset(0f, 5f), Offset(-9f, 13f), 1.6f)
-                    val pr0 = 4.2f + sub * 2f; val py0 = sin(t * 4f) * 4f
-                    drawCircle(c2.copy(alpha = 0.3f), pr0 * 2.6f, Offset(24f, py0)); drawCircle(Color(0xFFFFF8DC), pr0, Offset(24f, py0))
-                }
-            }
-        } else if (body == "hummingbird" || body == "phoenix" || body == "butterfly") {
-            withTransform({ translate(a.x, a.y); rotate(a.angle * 180f / PI.toFloat() * 0.25f, Offset.Zero); scale(u, u, Offset.Zero) }) {
-                val flap = sin(t * (if (body == "hummingbird") 28f else 11f)) * 0.9f
-                val wy = 0.35f + abs(flap) * 0.75f
-                val ww = if (body == "phoenix") 18f else 13f
-                drawOval(c1.copy(alpha = 0.55f), Offset(-4f - ww, -14f - 8f * wy), Size(ww * 2f, 16f * wy))
-                drawOval(c1.copy(alpha = 0.55f), Offset(-4f - ww, 14f - 8f * wy), Size(ww * 2f, 16f * wy))
-                drawOval(c1, Offset(-11f, -5.5f), Size(22f, 11f))
-                drawCircle(Color.White, 3.2f, Offset(1f, 0f))
-                if (body == "hummingbird") drawLine(c2, Offset(10f, 0f), Offset(24f, 0f), 1.8f)
-            }
-        } else if (body == "fox") {
-            withTransform({ translate(a.x, a.y); scale(u, u, Offset.Zero) }) {
-                for (k in 0 until 9) {
-                    val ang = -2.4f + (k / 8f) * 1.6f + sin(t * 2.5f + k * 0.6f) * 0.14f
-                    val p = Path().apply { moveTo(-4f, 2f); quadraticTo(cos(ang) * 16f, sin(ang) * 16f, cos(ang) * 28f, sin(ang) * 28f) }
-                    drawPath(p, if (k % 2 == 0) c2 else c1, style = Stroke(3.2f, cap = StrokeCap.Round))
-                }
-                drawOval(Color.White, Offset(-8f, -6.5f), Size(20f, 13f))
-                drawPath(Path().apply { moveTo(6f, -5f); lineTo(10f, -13f); lineTo(13f, -4f); close() }, c1)
-            }
-        } else if (body == "cat") {
-            withTransform({ translate(a.x, a.y + sin(t * 5f) * (2f + sub * 3f) * u); scale(u, u, Offset.Zero) }) {
-                drawCircle(c1, 11f, Offset.Zero)
-                drawPath(Path().apply { moveTo(-8f, -6f); lineTo(-10f, -16f); lineTo(-2f, -10f); close() }, c1)
-                drawPath(Path().apply { moveTo(8f, -6f); lineTo(10f, -16f); lineTo(2f, -10f); close() }, c1)
-                drawArc(c2, 189f, 162f, false, Offset(-13.5f, -15.5f), Size(27f, 27f), style = Stroke(3f))
-                drawRect(c2, Offset(-15f, -5f), Size(4f, 9f)); drawRect(c2, Offset(11f, -5f), Size(4f, 9f))
-                drawArc(Color(0xFF09090D), 180f, 180f, false, Offset(-6f, -3f), Size(4f, 4f), style = Stroke(1.6f))
-                drawArc(Color(0xFF09090D), 180f, 180f, false, Offset(2f, -3f), Size(4f, 4f), style = Stroke(1.6f))
-            }
-        } else if (body == "jellyfish") {
-            withTransform({ translate(a.x, a.y); scale(u, u, Offset.Zero) }) {
-                val pulse = 1f + sin(t * 3.5f) * 0.14f
-                drawArc(c1.copy(alpha = 0.72f), 180f, 180f, true, Offset(-13f * pulse, -13f * pulse), Size(26f * pulse, 26f * pulse))
-                for (k in -3..3) {
-                    val p = Path().apply { moveTo(k * 3.5f, 0f); quadraticTo(k * 4f + sin(t * 3f + k) * 5f, 14f, k * 3f + cos(t * 2.5f + k) * 7f, 26f) }
-                    drawPath(p, c2, style = Stroke(1.4f))
-                }
-            }
-        } else {
-            // lantern / owl / turtle emblem
-            withTransform({ translate(a.x, a.y); scale(u, u, Offset.Zero) }) {
-                drawCircle(c2.copy(alpha = 0.22f), 20f, Offset.Zero)
-                when (body) {
-                    "turtle" -> {
-                        drawOval(c1, Offset(-12f, -8f), Size(24f, 16f)); drawCircle(c2.copy(alpha = 0.8f), 3f + sub * 2f, Offset(0f, 0f))
-                        drawCircle(c1, 3.5f, Offset(14f, 0f))
-                    }
-                    "owl" -> {
-                        drawOval(c1, Offset(-10f, -12f), Size(20f, 24f)); drawCircle(Color(0xFFFFFBEB), 4.4f, Offset(-4.5f, -4f)); drawCircle(Color(0xFFFFFBEB), 4.4f, Offset(4.5f, -4f))
-                        drawCircle(Color(0xFF09090D), 1.8f, Offset(-4.5f, -4f)); drawCircle(Color(0xFF09090D), 1.8f, Offset(4.5f, -4f))
-                    }
-                    else -> {
-                        drawRoundRect(c1, Offset(-9f, -11f), Size(18f, 22f), androidx.compose.ui.geometry.CornerRadius(7f, 7f))
-                        drawCircle(Color(0xFFFFFBEB), 4.5f + sub * 2f, Offset.Zero)
-                    }
-                }
-            }
-        }
+        dens = density
+        drawCreature(a.type, a.x, a.y, a.angle, a.sx, a.sy, skin.colA1, skin.colA2, time, sub, density)
     }
 }
 
