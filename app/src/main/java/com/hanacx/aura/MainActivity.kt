@@ -337,7 +337,10 @@ fun AuraRootApp(hwSr: Int = 48000) {
                     LibraryStore.persist(ctx, u)
                     LibraryStore.read(ctx, u, name)
                 }
-                if (added.isNotEmpty()) {
+                // a file already in the library under another URI (same name and size) is not added a second time
+                val fresh = added.dedupe().filter { a -> tracks.none { it.uri != a.uri && it.dupKey == a.dupKey } }
+                if (fresh.isNotEmpty()) {
+                    val added = fresh
                     tracks = added + tracks.filter { old -> added.none { it.uri == old.uri } }
                     playTrackAt(0)
                 }
@@ -347,7 +350,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                 if (tree != null) scope.launch {
                     LibraryStore.persist(ctx, tree)
                     val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { LibraryStore.scan(ctx, tree) }
-                    tracks = (tracks + found).distinctBy { it.uri }
+                    tracks = (tracks + found).dedupe()
                 }
             }
 

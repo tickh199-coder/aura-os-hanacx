@@ -33,7 +33,13 @@ import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class LocalTrack(val uri: Uri, val title: String, val format: String, val artist: String = "", val lrc: Uri? = null)
+data class LocalTrack(val uri: Uri, val title: String, val format: String, val artist: String = "", val lrc: Uri? = null, val sig: String = "") {
+    /** Same file picked twice (or found in two folders): identical file name and byte size. Falls back to the URI when unknown. */
+    val dupKey: String get() = if (sig.isNotBlank()) sig else uri.toString()
+}
+
+/** Removes repeated files, keeping the first occurrence of each. */
+fun List<LocalTrack>.dedupe(): List<LocalTrack> = distinctBy { it.dupKey }
 
 object LibraryStore {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("aura_library", Context.MODE_PRIVATE)
@@ -43,12 +49,12 @@ object LibraryStore {
         List(a.length()) {
             val o = a.getJSONObject(it)
             LocalTrack(Uri.parse(o.getString("u")), o.getString("t"), o.getString("f"), o.optString("a"),
-                o.optString("l").ifEmpty { null }?.let(Uri::parse))
-        }
+                o.optString("l").ifEmpty { null }?.let(Uri::parse), o.optString("g"))
+        }.dedupe()
     }.getOrDefault(emptyList())
 
     fun save(ctx: Context, tracks: List<LocalTrack>) = prefs(ctx).edit().putString("tracks", JSONArray(tracks.map {
-        JSONObject().put("u", it.uri.toString()).put("t", it.title).put("f", it.format).put("a", it.artist).put("l", it.lrc?.toString() ?: "")
+        JSONObject().put("u", it.uri.toString()).put("t", it.title).put("f", it.format).put("a", it.artist).put("l", it.lrc?.toString() ?: "").put("g", it.sig)
     }).toString()).apply()
 
     fun persist(ctx: Context, uri: Uri) {
@@ -63,8 +69,12 @@ object LibraryStore {
             m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE) to m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
         }.getOrNull()
         runCatching { m.release() }
+        val size = runCatching {
+            ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L }
+        }.getOrNull() ?: 0L
         return LocalTrack(uri, tags?.first?.ifBlank { null } ?: name.substringBeforeLast('.'),
-            name.substringAfterLast('.', "PCM").uppercase(), tags?.second.orEmpty(), lrc)
+            name.substringAfterLast('.', "PCM").uppercase(), tags?.second.orEmpty(), lrc,
+            if (size > 0) "${name.lowercase()}|$size" else "")
     }
 
     /** Walks a picked folder; a "song.lrc" next to "song.flac" is attached to it. */
@@ -255,7 +265,7 @@ fun LibraryScreen(
             scanning = true
             val found = withContext(Dispatchers.IO) { LibraryStore.scan(ctx, tree) }
             // Appended so the index of the playing track stays valid.
-            onTracks((tracks + found).distinctBy { it.uri })
+            onTracks((tracks + found).dedupe())
             scanning = false
         }
     }

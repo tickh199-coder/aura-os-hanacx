@@ -569,6 +569,8 @@ pub struct HanacxEngine {
     pre_bp: [Biquad64; PRE_BANDS], pre_env: [f64; PRE_BANDS],
     spec_fc: [f64; SPEC_BANDS], spec_ca: [f64; SPEC_BANDS], spec_cr: [f64; SPEC_BANDS],
     fault_bypass: bool,
+    /// True while the pure pass-through path (bypass) is running; `xf` holds one block of dry input for the cross-fades.
+    direct_active: bool, xf: Vec<f32>, leave_active: bool, leave_k: usize,
     ir: Option<Box<convolver::Convolver>>, ir_on: bool, ir_mix: f32, ir_wet_gain: f32,
 }
 
@@ -629,7 +631,7 @@ impl HanacxEngine {
             spec_fc: [0.0; SPEC_BANDS], spec_ca: [0.0; SPEC_BANDS], spec_cr: [0.0; SPEC_BANDS],
             dither_rng: 0x9E37_79B9, dither_hold: 0,
             reso: [Biquad64::default(); RESO_N], reso_cut: [0.0; RESO_N], reso_applied: [0.0; RESO_N], reso_max_cut: 0.0, kick: KickDuck::new(),
-            fault_bypass: false, ir: None, ir_on: false, ir_mix: 1.0, ir_wet_gain: 1.0,
+            fault_bypass: false, direct_active: false, xf: vec![0.0; 8192], leave_active: false, leave_k: 0, ir: None, ir_on: false, ir_mix: 1.0, ir_wet_gain: 1.0,
         };
 
         let q_bw = SQRT_2 * 0.5;
@@ -803,7 +805,107 @@ impl HanacxEngine {
         mx
     }
 
+    /// Bypass is a real pass-through: the whole chain is skipped (so DSD / 176.4 kHz+ playback costs almost nothing) and the
+    /// samples reach the DAC untouched, apart from the monitor gain when it is not 0 dB. Switching in and out is cross-faded
+    /// over one block against the full chain, so there is no click.
     pub fn process_block(&mut self, buf: &mut [f32], frames: usize, out_tel: &mut [f32; TELEMETRY_LEN]) {
+        let want = self.params.bypass != 0 && !self.fault_bypass;
+        let n2 = frames * 2;
+        if want == self.direct_active {
+            if want { self.process_direct(buf, frames, out_tel); } else { self.process_full(buf, frames, out_tel); }
+            return;
+        }
+        let fits = n2 <= self.xf.len() && buf.len() >= n2;
+        if fits { self.xf[..n2].copy_from_slice(&buf[..n2]); }
+        if !want { self.leave_active = true; self.leave_k = 0; }
+        self.process_full(buf, frames, out_tel);
+        if fits {
+            let mon = 10.0_f32.powf(self.params.monitor_gain_db / 20.0);
+            let m = frames.max(1) as f32;
+            for i in 0..frames {
+                let t = (i as f32 + 0.5) / m;                       // 0 -> 1 across the block
+                let (wet_w, dry_w) = if want { (1.0 - t, t) } else { (t, 1.0 - t) };
+                for c in 0..2 {
+                    let d = self.xf[i * 2 + c];
+                    let d = if d.is_finite() { d * if want { mon } else { 1.0 } } else { 0.0 };
+                    buf[i * 2 + c] = buf[i * 2 + c] * wet_w + d * dry_w;
+                }
+            }
+        }
+        self.direct_active = want;
+        if want {
+            // Old reverb tails must not come back when the chain is switched on again.
+            for l in self.hall.lines.iter_mut() { l.iter_mut().for_each(|x| *x = 0.0); }
+            self.hall.pre_l.iter_mut().for_each(|x| *x = 0.0);
+            self.hall.pre_r.iter_mut().for_each(|x| *x = 0.0);
+            self.hall.damp_lp = [0.0; 8];
+            self.cf_dl.iter_mut().for_each(|x| *x = 0.0);
+            self.cf_dr.iter_mut().for_each(|x| *x = 0.0);
+            self.lim_gain = 1.0; self.lim_gs = 1.0;
+        }
+    }
+
+    fn process_direct(&mut self, buf: &mut [f32], frames: usize, out_tel: &mut [f32; TELEMETRY_LEN]) {
+        let p = self.params;
+        let fs = self.fs;
+        let mon_db = p.monitor_gain_db;
+        let mon = if mon_db.abs() > 0.01 { 10.0_f32.powf(mon_db / 20.0) } else { 1.0 };
+        let (mut sum_l, mut sum_r, mut sum_lr, mut pk) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f32);
+        let dc_r = 1.0 - (2.0 * PI * 7.0 / fs).min(0.05);
+        let auto_norm_lin = if p.loud_auto_on != 0 { 10.0_f64.powf(self.auto_norm_db / 20.0) } else { 1.0 };
+        let trim_lin = 10.0_f64.powf((p.manual_trim_db as f64) / 20.0) * auto_norm_lin;
+        let ld0 = |v: f32| v as f64;
+        for i in 0..frames {
+            let (mut l, mut r) = (buf[i * 2], buf[i * 2 + 1]);
+            if !l.is_finite() { l = 0.0; }
+            if !r.is_finite() { r = 0.0; }
+            if mon != 1.0 { l *= mon; r *= mon; }
+            buf[i * 2] = l; buf[i * 2 + 1] = r;
+            // Keep the input stage (DC blocker, all-pass) warm and the delay lines filled with exactly what the full chain
+            // would see, so leaving bypass has no start-up transient. None of this reaches the output.
+            let dcl = ld0(l) - self.dc_x1[0] + dc_r * self.dc_y1[0];
+            self.dc_x1[0] = ld0(l); self.dc_y1[0] = dcl;
+            let dcr = ld0(r) - self.dc_x1[1] + dc_r * self.dc_y1[1];
+            self.dc_x1[1] = ld0(r); self.dc_y1[1] = dcr;
+            let (a1l, a1r) = self.stem_direct_ap[0].process(dcl * trim_lin, dcr * trim_lin);
+            let (a2l, a2r) = self.stem_direct_ap[1].process(a1l, a1r);
+            let (wl, wr) = (a2l as f32, a2r as f32);
+            let wi = self.la_pos;
+            self.la_l[wi] = wl; self.la_r[wi] = wr;
+            self.la_pk[wi] = wl.abs().max(wr.abs());
+            self.byp_l[self.byp_pos] = wl; self.byp_r[self.byp_pos] = wr;
+            self.la_pos = (wi + 1) % self.la_len;
+            self.byp_pos = (self.byp_pos + 1) % self.la_len;
+            let (ld, rd) = (l as f64, r as f64);
+            sum_l += ld * ld; sum_r += rd * rd; sum_lr += ld * rd;
+            pk = pk.max(l.abs()).max(r.abs());
+            let (p1l, p1r) = self.k1_post.process(ld, rd);
+            let (pl, pr) = self.k2_post.process(p1l, p1r);
+            self.lufs_acc_post += pl * pl + pr * pr;
+            self.lufs_acc_pre += pl * pl + pr * pr;
+            self.lufs_cnt += 1;
+            if self.lufs_cnt >= self.lufs_n100 { self.step_lufs_100ms(); }
+        }
+        let n = frames.max(1) as f64;
+        let rms_db = (10.0 * ((sum_l + sum_r) / (2.0 * n) + 1e-12).log10()) as f32;
+        let tp_db = (20.0 * pk.max(1e-6).log10()).max(-96.0);
+        out_tel[0] = rms_db; out_tel[1] = rms_db;
+        out_tel[2] = 0.0; out_tel[3] = 0.0; out_tel[4] = 0.0;
+        out_tel[5] = self.lufs_m; out_tel[6] = self.lufs_s; out_tel[7] = self.lufs_i;
+        out_tel[8] = (sum_lr / (sum_l * sum_r + 1e-24).sqrt()).clamp(-1.0, 1.0) as f32;
+        out_tel[9] = (10.0 * (sum_l / n + 1e-12).log10()) as f32;
+        out_tel[10] = (10.0 * (sum_r / n + 1e-12).log10()) as f32;
+        out_tel[11] = 0.0; out_tel[12] = 0.0; out_tel[13] = 0.0;
+        out_tel[14] = 0.0; out_tel[15] = 0.0;
+        for i in 16..48 { out_tel[i] = 0.0; }
+        for s in 0..SPEC_BANDS { self.spec_env[s] *= 0.9; }   // analyser is idle in pass-through: let the bars fall quietly
+        for s in 0..SPEC_BANDS { out_tel[48 + s] = 0.0; }
+        out_tel[112] = tp_db; out_tel[113] = (tp_db - rms_db).clamp(0.0, 30.0); out_tel[114] = self.lufs_src_s;
+        for i in 115..=127 { out_tel[i] = 0.0; }
+        for i in 160..192 { out_tel[i] = 0.0; }
+    }
+
+    fn process_full(&mut self, buf: &mut [f32], frames: usize, out_tel: &mut [f32; TELEMETRY_LEN]) {
         let p = self.params;
         let fs = self.fs;
         let bypassed = p.bypass != 0 || self.fault_bypass;
@@ -1155,8 +1257,17 @@ impl HanacxEngine {
 
             let dsp_l = (dl * self.lim_gain).clamp(-ceil, ceil) as f64;
             let dsp_r = (dr * self.lim_gain).clamp(-ceil, ceil) as f64;
-            let final_l = if bypassed { b_out_l as f64 } else { dsp_l } * mon_lin;
-            let final_r = if bypassed { b_out_r as f64 } else { dsp_r } * mon_lin;
+            // After leaving pass-through the limiter look-ahead still holds the raw signal for `la_len` samples; the processed
+            // signal only reaches the output after that, so blend from the raw (delayed) signal to it instead of jumping.
+            let (mix_l, mix_r) = if bypassed { (b_out_l as f64, b_out_r as f64) }
+            else if self.leave_active {
+                let w = ((self.leave_k as f64 - self.la_len as f64 - fs * 0.012) / (fs * 0.02)).clamp(0.0, 1.0);   // start once the chain's filters have settled
+                self.leave_k += 1;
+                if w >= 1.0 { self.leave_active = false; }
+                (b_out_l as f64 * (1.0 - w) + dsp_l * w, b_out_r as f64 * (1.0 - w) + dsp_r * w)
+            } else { (dsp_l, dsp_r) };
+            let final_l = mix_l * mon_lin;
+            let final_r = mix_r * mon_lin;
 
             let mut out_l = final_l as f32;
             let mut out_r = final_r as f32;
@@ -1769,5 +1880,37 @@ mod tests {
         let rms = |b: &[f32]| (b.iter().skip(48000).map(|x| (*x as f64).powi(2)).sum::<f64>() / (b.len() - 48000) as f64).sqrt();
         let d = 20.0 * (rms(&sig) / rms(&src)).log10();
         assert!(d.abs() < 0.5, "band split must re-sum flat, level changed by {d} dB");
+    }
+
+    #[test]
+    fn bypass_is_bit_exact_and_switching_does_not_click() {
+        let mut e = HanacxEngine::new(176400);
+        let mut prm = e.params;
+        prm.bypass = 0; e.update_params(&prm);
+        let mut tel = [0.0_f32; TELEMETRY_LEN];
+        let mut phase = 0.0_f64;
+        let mut gen = |n: usize| -> Vec<f32> {
+            let mut v = vec![0.0_f32; n * 2];
+            for i in 0..n { let x = (0.3 * (phase).sin()) as f32; phase += 2.0 * std::f64::consts::PI * 997.0 / 176400.0; v[2 * i] = x; v[2 * i + 1] = x * 0.7; }
+            v
+        };
+        let mut last = 0.0_f32;
+        for _ in 0..40 { let mut b = gen(256); e.process_block(&mut b, 256, &mut tel); last = b[510]; }
+        prm.bypass = 1; e.update_params(&prm);
+        let mut max_step = 0.0_f32;
+        for blk in 0..40 {
+            let src = gen(256); let mut b = src.clone();
+            e.process_block(&mut b, 256, &mut tel);
+            if blk >= 3 { assert!(b.iter().zip(src.iter()).all(|(a, c)| a.to_bits() == c.to_bits()), "pass-through must be bit exact"); }
+            for i in 0..256 { max_step = max_step.max((b[2 * i] - last).abs()); last = b[2 * i]; }
+        }
+        assert!(max_step < 0.06, "click on entering bypass: step {}", max_step);
+        prm.bypass = 0; e.update_params(&prm);
+        let mut max_step2 = 0.0_f32;
+        for blk in 0..40 {
+            let mut b = gen(256); e.process_block(&mut b, 256, &mut tel);
+            for i in 0..256 { let st = (b[2 * i] - last).abs(); if st > 0.05 { eprintln!("blk {} i {} step {} v {}", blk, i, st, b[2*i]); } max_step2 = max_step2.max(st); last = b[2 * i]; }
+        }
+        assert!(max_step2 < 0.06, "click on leaving bypass: step {}", max_step2);
     }
 }
