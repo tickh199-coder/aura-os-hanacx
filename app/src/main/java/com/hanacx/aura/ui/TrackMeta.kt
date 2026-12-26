@@ -42,7 +42,8 @@ object TrackMetaStore {
         for (u in uris) {
             val k = u.toString()
             if (!synchronized(albumTried) { albumTried.add(k) }) continue
-            com.hanacx.aura.audio.DsdTags.read(ctx, u)?.let { albums[k] = it.album; continue }
+            val dsdAlbum = com.hanacx.aura.audio.DsdTags.read(ctx, u)?.album
+            if (dsdAlbum != null) { albums[k] = dsdAlbum; continue }
             val r = MediaMetadataRetriever()
             try { r.setDataSource(ctx, u); albums[k] = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.trim().orEmpty() }
             catch (_: Throwable) { albums[k] = "" } finally { runCatching { r.release() } }
