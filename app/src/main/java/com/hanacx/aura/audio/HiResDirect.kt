@@ -81,6 +81,7 @@ object HiResDirect {
         if (usbOutput(am) == null) { restoreDefaultRate(); return@synchronized }
         val target = capRate(sr)
         if (target == matchedRate) return@synchronized
+        UsbDirect.stop()
         val hw = NativeAudioBridge.startEngineEx(target, 0)
         matchedRate = if (hw > 0) hw else target
         curRate = matchedRate
@@ -91,6 +92,7 @@ object HiResDirect {
         if (matchedRate == 0) return@synchronized
         val am = appCtx?.getSystemService(AudioManager::class.java)
         val def = am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
+        UsbDirect.stop()
         NativeAudioBridge.startEngineEx(def, 0)
         curRate = def; matchedRate = 0
         DiagLog.log("USBRATE", "engine back to $def Hz")
@@ -118,6 +120,9 @@ object HiResDirect {
         applyRate(sr)
     }
 
+    /** The own-driver USB stream ended by itself (DAC unplugged): reopen on the normal path. */
+    fun onUsbLost() { scope.launch { UsbDirect.stop(); if (enabled.value && lastSrc > 0) applyRate(lastSrc) } }
+
     private fun reapply() {
         if (!enabled.value) {
             if (lastSrc > 0 && matchUsbRate.value) scope.launch { matchedRate = 0; matchUsb(lastSrc) }
@@ -130,6 +135,20 @@ object HiResDirect {
     private fun applyRate(sr: Int): Unit = synchronized(lock) {
         val ctx = appCtx ?: return@synchronized
         val am = ctx.getSystemService(AudioManager::class.java) ?: return@synchronized
+        // Own USB driver first (bit-perfect by construction); anything that goes wrong falls through to the Android path below.
+        if (UsbDirect.enabled.value) {
+            val uh = UsbDirect.start(sr)
+            if (uh > 0) {
+                curRate = uh
+                bitPerfect.value = true
+                status.value = "USB DIRECT (ไดรเวอร์ในแอป) · $uh Hz\nข้ามระบบเสียงของ Android ทั้งหมด"
+                detail = "usb: own driver, no Android mixer\n" + UsbDirect.detail
+                DiagLog.log("DIRECT", status.value.replace('\n', ' '))
+                return@synchronized
+            } else if (UsbDirect.findDevice() != null) {
+                DiagLog.log("DIRECT", "own USB driver unavailable at $sr Hz → Android path")
+            }
+        }
         val dev = usbOutput(am)
         var rate = sr
         var fmt = 0
@@ -151,6 +170,7 @@ object HiResDirect {
                 rate = pick.first; fmt = pick.second; bp = true; bpDevice = dev
             }
         }
+        UsbDirect.stop()
         val hw = NativeAudioBridge.startEngineEx(rate, fmt)
         curRate = if (hw > 0) hw else rate
         val actFmt = NativeAudioBridge.outputFormat()
@@ -238,6 +258,7 @@ object HiResDirect {
         matchedRate = 0
         bitPerfect.value = false
         val def = am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
+        UsbDirect.stop()
         NativeAudioBridge.startEngineEx(def, 0)
         curRate = def
         status.value = "ปิดอยู่"

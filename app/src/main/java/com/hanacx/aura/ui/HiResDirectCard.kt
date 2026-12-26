@@ -31,6 +31,18 @@ fun HiResDirectCard(tokens: AuraThemeTokens, alpha: Float) {
             }
             Switch(checked = on, onCheckedChange = { HiResDirect.setEnabled(it) })
         }
+        val usbOn by com.hanacx.aura.audio.UsbDirect.enabled
+        val usbStatus by com.hanacx.aura.audio.UsbDirect.status
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("USB Audio Direct (ไดรเวอร์ในแอป · ทดลอง)", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    usbStatus + "\nใช้ร่วมกับ Hi-Res Direct: ส่งเสียงเข้า DAC เองผ่าน USB โดยไม่ผ่านมิกเซอร์ Android (แอปอื่นจะไม่มีเสียงจาก DAC ระหว่างนี้) ครั้งแรกระบบจะถามสิทธิ์ USB",
+                    color = if (usbOn) tokens.accent else tokens.textSecondary, fontSize = 11.sp, lineHeight = 15.sp
+                )
+            }
+            Switch(checked = usbOn, onCheckedChange = { com.hanacx.aura.audio.UsbDirect.setEnabled(it) })
+        }
         val match by HiResDirect.matchUsbRate
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

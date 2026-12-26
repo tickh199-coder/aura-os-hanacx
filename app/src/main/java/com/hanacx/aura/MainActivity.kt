@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
         I18n.init(applicationContext)
         DiagLog.install(applicationContext)
         HiResDirect.init(applicationContext)
+        com.hanacx.aura.audio.UsbDirect.init(applicationContext)
         DiagLog.log("APP", "onCreate (rotation-safe config) SDK ${android.os.Build.VERSION.SDK_INT}")
         NativeAudioBridge.startEngine(hwSr)
         ImpulseResponseStore.scope.launch { ImpulseResponseStore.init(applicationContext) }

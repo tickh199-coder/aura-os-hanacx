@@ -4,6 +4,7 @@
 //        --> hanacx_process (Rust, 64-bit DSP) --> Oboe float stream
 #include "hanacx_ffi.hpp"
 #include "resampler.hpp"
+#include "usb_audio.hpp"
 #include <oboe/Oboe.h>
 #include <jni.h>
 #include <algorithm>
@@ -14,6 +15,8 @@
 #include <cstddef>
 #include <cstring>
 #include <expected>
+#include <string>
+#include <thread>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -63,6 +66,9 @@ public:
 class AuraNativeAudio final : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErrorCallback {
     std::mutex life_mutex_;                       // serialises start/stop/restart
     std::shared_ptr<oboe::AudioStream> stream_;
+    std::shared_ptr<hx::usb::Stream> usb_;        // direct USB audio output (replaces the Oboe stream while active)
+    std::mutex usb_mutex_;
+    std::string usb_log_;
     void* rust_dsp_{nullptr};
     std::atomic<uint32_t> hw_sr_{48000};
 
@@ -181,26 +187,50 @@ public:
         sharing_mode_.store(stream_->getSharingMode() == oboe::SharingMode::Exclusive ? 1 : 0, std::memory_order_release);
         audio_api_.store(stream_->getAudioApi() == oboe::AudioApi::AAudio ? 1 : 0, std::memory_order_release);
 
-        rust_dsp_ = hanacx_create(hw);
-        ir_on_applied_ = 2;                       // re-send IR switches to the new instance
-        if (void* stale = pending_ir_.exchange(nullptr, std::memory_order_acq_rel); stale && stale != kRemoveIr) hanacx_ir_dispose(stale);
-        {
-            std::lock_guard<std::mutex> g(ir_mutex_);
-            if (!ir_l_.empty()) {
-                void* c = hanacx_ir_build(ir_l_.data(), ir_r_.data(), static_cast<uint32_t>(ir_l_.size()), ir_sr_, hw,
-                                          ir_max_ms_, ir_normalize_ ? 1u : 0u, ir_trim_lead_ ? 1u : 0u);
-                if (c) hanacx_ir_dispose(hanacx_ir_install(rust_dsp_, c));   // audio not running yet: safe to swap here
-            }
-        }
-        applied_params_ = 0;                      // a new DSP instance must receive the current parameters again
-        pause_gain_ = paused_.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
-        fade_cur_frame_ = 0;
+        initDspLocked(hw);
 
         if (auto r = stream_->requestStart(); r != oboe::Result::OK) {
             stopLocked();
             return std::unexpected(r);
         }
         return hw;
+    }
+
+    // ---- direct USB audio (usbfs): the DAC's own clock paces the engine instead of the Oboe callback ----
+    std::expected<uint32_t, int> startUsb(int fd, const std::vector<uint8_t>& desc, uint32_t rate) {
+        std::lock_guard<std::mutex> lock(life_mutex_);
+        stopLocked();
+        std::string log;
+        auto s = std::make_shared<hx::usb::Stream>();
+        const bool ok = s->open(fd, desc, rate, log);
+        usb_log_ = log;
+        if (!ok) return std::unexpected(-1);
+        out_fmt_req_.store(0, std::memory_order_release);
+        out_fmt_act_.store(0, std::memory_order_release);
+        hw_sr_.store(rate, std::memory_order_release);
+        burst_frames_.store(static_cast<uint32_t>(std::max(1.0, rate * 0.001)), std::memory_order_release);
+        buffer_frames_.store(static_cast<uint32_t>(rate / 1000 * 16), std::memory_order_release);
+        sharing_mode_.store(2, std::memory_order_release);   // 2 = direct USB
+        audio_api_.store(2, std::memory_order_release);
+        initDspLocked(rate);
+        { std::lock_guard<std::mutex> g(usb_mutex_); usb_ = std::move(s); }
+        return rate;
+    }
+
+    // Blocks on the calling (Kotlin, audio-priority) thread until stop() / unplug.
+    void usbRun() {
+        std::shared_ptr<hx::usb::Stream> s;
+        { std::lock_guard<std::mutex> g(usb_mutex_); s = usb_; }
+        if (!s) return;
+        s->run([this](float* out, size_t frames) { renderChunk(out, frames); });
+    }
+
+    std::string usbStats() {
+        std::shared_ptr<hx::usb::Stream> s;
+        { std::lock_guard<std::mutex> g(usb_mutex_); s = usb_; }
+        std::string r = usb_log_;
+        if (s) { r += s->stats(); r += s->lastError().empty() ? "" : " err=" + s->lastError(); r += s->running() ? " running" : " stopped"; }
+        return r;
     }
 
     void stop() {
@@ -327,11 +357,11 @@ public:
             const size_t cnt = n * 2;
             if (fmt == 1) {
                 auto* o = reinterpret_cast<int16_t*>(bytes);
-                for (size_t i = 0; i < cnt; ++i) o[i] = static_cast<int16_t>(std::lrintf(std::clamp(conv_[i], -1.0f, 1.0f) * 32767.0f));
+                for (size_t i = 0; i < cnt; ++i) o[i] = static_cast<int16_t>(std::lrintf(std::clamp(conv_[i] * 32768.0f, -32768.0f, 32767.0f)));
                 bytes += cnt * 2;
             } else if (fmt == 2) {
                 for (size_t i = 0; i < cnt; ++i) {
-                    const int32_t v = static_cast<int32_t>(std::lrint(std::clamp(static_cast<double>(conv_[i]), -1.0, 1.0) * 8388607.0));
+                    const int32_t v = static_cast<int32_t>(std::lrint(std::clamp(static_cast<double>(conv_[i]) * 8388608.0, -8388608.0, 8388607.0)));
                     bytes[0] = static_cast<uint8_t>(v & 0xFF);
                     bytes[1] = static_cast<uint8_t>((v >> 8) & 0xFF);
                     bytes[2] = static_cast<uint8_t>((v >> 16) & 0xFF);
@@ -339,7 +369,7 @@ public:
                 }
             } else {
                 auto* o = reinterpret_cast<int32_t*>(bytes);
-                for (size_t i = 0; i < cnt; ++i) o[i] = static_cast<int32_t>(std::lrint(std::clamp(static_cast<double>(conv_[i]), -1.0, 1.0) * 2147483647.0));
+                for (size_t i = 0; i < cnt; ++i) o[i] = static_cast<int32_t>(std::lrint(std::clamp(static_cast<double>(conv_[i]) * 2147483648.0, -2147483648.0, 2147483647.0)));
                 bytes += cnt * 4;
             }
             remaining -= n;
@@ -352,9 +382,35 @@ public:
         if (error == oboe::Result::ErrorDisconnected) (void)start(hw_sr_.load(std::memory_order_acquire), out_fmt_req_.load(std::memory_order_acquire));
     }
 
-private:
+    // Creates the DSP instance for [hw] Hz and resets the audio-thread state. Audio must not be running.
+    void initDspLocked(uint32_t hw) {
+        rust_dsp_ = hanacx_create(hw);
+        ir_on_applied_ = 2;                       // re-send IR switches to the new instance
+        if (void* stale = pending_ir_.exchange(nullptr, std::memory_order_acq_rel); stale && stale != kRemoveIr) hanacx_ir_dispose(stale);
+        {
+            std::lock_guard<std::mutex> g(ir_mutex_);
+            if (!ir_l_.empty()) {
+                void* c = hanacx_ir_build(ir_l_.data(), ir_r_.data(), static_cast<uint32_t>(ir_l_.size()), ir_sr_, hw,
+                                          ir_max_ms_, ir_normalize_ ? 1u : 0u, ir_trim_lead_ ? 1u : 0u);
+                if (c) hanacx_ir_dispose(hanacx_ir_install(rust_dsp_, c));   // audio not running yet: safe to swap here
+            }
+        }
+        applied_params_ = 0;                      // a new DSP instance must receive the current parameters again
+        pause_gain_ = paused_.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
+        fade_cur_frame_ = 0;
+    }
+
     void stopLocked() {
         sharing_mode_.store(-1, std::memory_order_release);
+        {
+            std::shared_ptr<hx::usb::Stream> u;
+            { std::lock_guard<std::mutex> g(usb_mutex_); u = std::move(usb_); }
+            if (u) {
+                u->requestStop();
+                for (int i = 0; i < 300 && u->running(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                u->close();
+            }
+        }
         if (stream_) {
             stream_->stop();      // blocks until the data callback has returned
             stream_->close();
@@ -524,6 +580,30 @@ JNIEXPORT jint JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_startEngineE
 // 0 float, 1 int16, 2 int24, 3 int32: the format the hardware stream really opened with.
 JNIEXPORT jint JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_outputFormat(JNIEnv*, jobject) {
     return static_cast<jint>(g_audio.outputFormat());
+}
+
+JNIEXPORT jstring JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_usbDescribe(JNIEnv* env, jobject, jint fd, jbyteArray desc) {
+    const jsize n = env->GetArrayLength(desc);
+    std::vector<uint8_t> d(static_cast<size_t>(n));
+    env->GetByteArrayRegion(desc, 0, n, reinterpret_cast<jbyte*>(d.data()));
+    auto info = hx::usb::parse(d.data(), d.size());
+    const int dfd = ::dup(fd);
+    if (dfd >= 0) { hx::usb::queryClockRanges(dfd, info); ::close(dfd); }
+    return env->NewStringUTF(hx::usb::describe(info).c_str());
+}
+
+JNIEXPORT jint JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_startUsbEngine(JNIEnv* env, jobject, jint fd, jbyteArray desc, jint rate) {
+    const jsize n = env->GetArrayLength(desc);
+    std::vector<uint8_t> d(static_cast<size_t>(n));
+    env->GetByteArrayRegion(desc, 0, n, reinterpret_cast<jbyte*>(d.data()));
+    auto r = g_audio.startUsb(fd, d, static_cast<uint32_t>(rate));
+    return r ? static_cast<jint>(*r) : -1;
+}
+
+JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_usbRun(JNIEnv*, jobject) { g_audio.usbRun(); }
+
+JNIEXPORT jstring JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_usbStats(JNIEnv* env, jobject) {
+    return env->NewStringUTF(g_audio.usbStats().c_str());
 }
 
 JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_stopEngine(JNIEnv*, jobject) {

@@ -29,6 +29,12 @@ object NativeAudioBridge {
     external fun startEngineEx(sampleRate: Int, format: Int): Int
     /** The format the hardware stream really opened with (same codes as [startEngineEx]). */
     external fun outputFormat(): Int
+    /** Direct USB audio (usbfs). [fd] is the open UsbDeviceConnection descriptor, [desc] its raw descriptors. Returns the rate, or -1. */
+    external fun startUsbEngine(fd: Int, desc: ByteArray, sampleRate: Int): Int
+    /** Blocks on the calling thread while the USB stream runs; returns after stopEngine() or unplug. */
+    external fun usbRun()
+    external fun usbStats(): String
+    external fun usbDescribe(fd: Int, desc: ByteArray): String
     external fun stopEngine()
     /** Pushes frames [frameOffset, frameOffset + frameCount) of interleaved stereo [samples]; returns frames accepted (<= 4096 per call). */
     external fun pushPcmDeck(deck: Int, samples: FloatArray, frameOffset: Int, frameCount: Int, sourceSampleRate: Int): Int
