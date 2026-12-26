@@ -57,7 +57,8 @@ object LibraryStore {
 
     fun read(ctx: Context, uri: Uri, name: String, lrc: Uri? = null): LocalTrack {
         val m = MediaMetadataRetriever()
-        val tags = runCatching {
+        val dsd = if (com.hanacx.aura.audio.DsdTags.isDsd(name)) com.hanacx.aura.audio.DsdTags.read(ctx, uri) else null
+        val tags = if (dsd != null) dsd.title to dsd.artist else runCatching {
             m.setDataSource(ctx, uri)
             m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE) to m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
         }.getOrNull()
@@ -68,7 +69,7 @@ object LibraryStore {
 
     /** Walks a picked folder; a "song.lrc" next to "song.flac" is attached to it. */
     fun scan(ctx: Context, tree: Uri): List<LocalTrack> {
-        val audio = setOf("flac", "wav", "mp3", "m4a", "aac", "ogg", "opus")
+        val audio = setOf("flac", "wav", "mp3", "m4a", "aac", "ogg", "opus", "dsf", "dff", "wma", "mka", "amr", "3gp")
         val out = mutableListOf<LocalTrack>()
         val queue = ArrayDeque(listOf(DocumentsContract.getTreeDocumentId(tree)))
         var folders = 0

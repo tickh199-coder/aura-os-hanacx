@@ -327,10 +327,14 @@ fun AuraRootApp(hwSr: Int = 48000) {
             }
 
             val pickFilesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-                val added = uris.map { u ->
-                    LibraryStore.persist(ctx, u)
+                val okExt = setOf("flac", "wav", "mp3", "m4a", "aac", "ogg", "opus", "dsf", "dff", "wma", "mka", "amr", "3gp", "aif", "aiff", "mp4")
+                val added = uris.mapNotNull { u ->
                     val name = ctx.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
                         ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "Audio Track"
+                    val mime = ctx.contentResolver.getType(u).orEmpty()
+                    // "octet-stream" is how many phones label .dsf/.dff, so those are kept by extension only
+                    if (!mime.startsWith("audio/") && name.substringAfterLast('.', "").lowercase() !in okExt) return@mapNotNull null
+                    LibraryStore.persist(ctx, u)
                     LibraryStore.read(ctx, u, name)
                 }
                 if (added.isNotEmpty()) {
@@ -637,7 +641,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                             ExploreSubTab.LIBRARY -> LibraryScreen(
                                                 tracks, activeIdx, isPlaying && activeIdx >= 0, playToken, tokens, panelAlpha,
                                                 onTracks = { tracks = it },
-                                                onPick = { pickFilesLauncher.launch(arrayOf("audio/*")) },
+                                                onPick = { pickFilesLauncher.launch(arrayOf("audio/*", "application/octet-stream", "audio/x-dsf", "audio/dsf", "audio/x-dff", "application/x-dsf")) },
                                                 onPlay = { idx -> playTrackAt(idx) }
                                             )
                                             ExploreSubTab.RADIO -> RadioScreen(activeRadio?.url, tokens, panelAlpha) { st -> playRadio(st) }
@@ -807,7 +811,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                         onSleep = { sleepMin = when (sleepMin) { 0 -> 15; 15 -> 30; 30 -> 60; else -> 0 } },
                         onOpenLab = { showNowPlaying = false; currentTab = AuraTab.DSP },
                         onOpenVisuals = { showNowPlaying = false; currentTab = AuraTab.SETTINGS; settingsSub = SettingsSubPage.VISUALS },
-                        onAddSongs = { pickFilesLauncher.launch(arrayOf("audio/*")) },
+                        onAddSongs = { pickFilesLauncher.launch(arrayOf("audio/*", "application/octet-stream", "audio/x-dsf", "audio/dsf", "audio/x-dff", "application/x-dsf")) },
                         onScanFolder = { folderLauncher.launch(null) },
                         onLyricsFile = { u ->
                             LibraryStore.persist(ctx, u)

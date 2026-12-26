@@ -16,7 +16,7 @@ import kotlin.math.sqrt
 
 data class TrackMeta(val codec: String, val rateHz: Int, val bits: Int, val kbps: Int) {
     val hiRes: Boolean get() = bits >= 24 || rateHz > 48000
-    fun line(): String = listOfNotNull(
+    fun line(): String = if (bits == 1) listOfNotNull(codec, "%.4f MHz".format(rateHz / 1_000_000f).trimEnd('0').trimEnd('.'), "1bit").joinToString("  |  ") else listOfNotNull(
         codec.ifEmpty { null }, if (rateHz > 0) "${trimNum(rateHz / 1000f)} kHz" else null,
         if (bits > 0) "${bits}bit" else null, if (kbps > 0) "$kbps kbps" else null
     ).joinToString("  |  ")
@@ -42,6 +42,7 @@ object TrackMetaStore {
         for (u in uris) {
             val k = u.toString()
             if (!synchronized(albumTried) { albumTried.add(k) }) continue
+            com.hanacx.aura.audio.DsdTags.read(ctx, u)?.let { albums[k] = it.album; continue }
             val r = MediaMetadataRetriever()
             try { r.setDataSource(ctx, u); albums[k] = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.trim().orEmpty() }
             catch (_: Throwable) { albums[k] = "" } finally { runCatching { r.release() } }
@@ -61,6 +62,9 @@ object TrackMetaStore {
     }
 
     private fun readMeta(ctx: Context, uri: Uri, fmt: String): TrackMeta {
+        if (fmt.lowercase() in com.hanacx.aura.audio.DsdTags.extensions) com.hanacx.aura.audio.DsdTags.read(ctx, uri)?.let { d ->
+            return TrackMeta(d.label, d.dsdRate, 1, (d.dsdRate.toLong() * d.channels / 1000).toInt())
+        }
         val r = MediaMetadataRetriever()
         try {
             r.setDataSource(ctx, uri)
