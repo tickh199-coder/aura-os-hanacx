@@ -195,8 +195,14 @@ fun NowPlayingScreen(
     val fromFile by produceState(emptyList<Pair<Long, String>>(), track?.lrc) {
         value = track?.lrc?.let { withContext(Dispatchers.IO) { readLyrics(ctx, it) } } ?: emptyList()
     }
+    // lyrics stored inside the file itself (ID3 USLT/SYLT, Vorbis LYRICS) – used when no .lrc file is attached
+    val inFile by produceState(emptyList<Pair<Long, String>>(), track?.uri) {
+        value = track?.uri?.let { u -> withContext(Dispatchers.IO) { com.hanacx.aura.audio.EmbeddedTags.read(ctx, u)?.lyrics?.let { parseLyrics(it) } } } ?: emptyList()
+    }
     val online = if (key.isNotEmpty()) OnlineLyrics.cached(ctx, key) else null
-    val lines = remember(fromFile, online) { if (fromFile.isNotEmpty()) fromFile else online?.let { parseLyrics(it) } ?: emptyList() }
+    val lines = remember(fromFile, inFile, online) {
+        if (fromFile.isNotEmpty()) fromFile else if (inFile.isNotEmpty()) inFile else online?.let { parseLyrics(it) } ?: emptyList()
+    }
 
     val lrcPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
         if (u != null) { runCatching { ctx.contentResolver.takePersistableUriPermission(u, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }; onLyricsFile(u) }

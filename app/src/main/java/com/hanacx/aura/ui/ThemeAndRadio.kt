@@ -99,16 +99,16 @@ object TrackArt {
         synchronized(tried) { if (!tried.add(key)) return }
         val bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
-                val r = android.media.MediaMetadataRetriever()
-                try {
-                    r.setDataSource(ctx, uri)
-                    val b = r.embeddedPicture ?: return@runCatching null
-                    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(b, 0, b.size, o)
-                    var sample = 1
-                    while (o.outWidth / sample > 768 || o.outHeight / sample > 768) sample *= 2
-                    BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
-                } finally { runCatching { r.release() } }
+                // The platform reader handles MP3 / FLAC / M4A; DSF and Opus are read by our own tag parser.
+                val b = runCatching {
+                    val r = android.media.MediaMetadataRetriever()
+                    try { r.setDataSource(ctx, uri); r.embeddedPicture } finally { runCatching { r.release() } }
+                }.getOrNull() ?: com.hanacx.aura.audio.EmbeddedTags.read(ctx, uri)?.cover ?: return@runCatching null
+                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(b, 0, b.size, o)
+                var sample = 1
+                while (o.outWidth / sample > 768 || o.outHeight / sample > 768) sample *= 2
+                BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
             }.getOrNull()
         }
         if (bmp != null) art[key] = bmp

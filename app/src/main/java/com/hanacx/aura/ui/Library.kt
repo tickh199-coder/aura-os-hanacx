@@ -69,11 +69,14 @@ object LibraryStore {
             m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE) to m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
         }.getOrNull()
         runCatching { m.release() }
+        // Opus / Ogg: the platform reader often returns nothing, so read the Vorbis comments ourselves
+        val emb = if (dsd == null && tags?.first.isNullOrBlank() && name.substringAfterLast('.', "").lowercase() in setOf("opus", "ogg", "oga"))
+            com.hanacx.aura.audio.EmbeddedTags.read(ctx, uri) else null
         val size = runCatching {
             ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L }
         }.getOrNull() ?: 0L
-        return LocalTrack(uri, tags?.first?.ifBlank { null } ?: name.substringBeforeLast('.'),
-            name.substringAfterLast('.', "PCM").uppercase(), tags?.second.orEmpty(), lrc,
+        return LocalTrack(uri, tags?.first?.ifBlank { null } ?: emb?.title?.ifBlank { null } ?: name.substringBeforeLast('.'),
+            name.substringAfterLast('.', "PCM").uppercase(), tags?.second?.ifBlank { null } ?: emb?.artist.orEmpty(), lrc,
             if (size > 0) "${name.lowercase()}|$size" else "")
     }
 
