@@ -27,6 +27,9 @@ object HiResDirect {
     val enabled = mutableStateOf(false)
     val status = mutableStateOf("ปิดอยู่")
     val bitPerfect = mutableStateOf(false)
+    /** With a USB DAC plugged in and Direct off: open the engine at the file's own rate (up to 96 kHz) instead of the phone's 48 kHz. */
+    val matchUsbRate = mutableStateOf(true)
+    private var matchedRate = 0
 
     private const val PREFS = "hx_direct"
     private var appCtx: Context? = null
@@ -47,6 +50,7 @@ object HiResDirect {
     fun init(ctx: Context) {
         appCtx = ctx.applicationContext
         enabled.value = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("on", false)
+        matchUsbRate.value = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("match_usb", true)
         if (enabled.value) status.value = "เปิดอยู่ · รอเพลงเริ่มเล่นเพื่อตั้งเรทตามไฟล์"
         val am = ctx.getSystemService(AudioManager::class.java) ?: return
         val cb = object : AudioDeviceCallback() {
@@ -56,6 +60,40 @@ object HiResDirect {
         }
         deviceCb = cb
         am.registerAudioDeviceCallback(cb, null)
+    }
+
+    fun setMatchUsbRate(on: Boolean) {
+        matchUsbRate.value = on
+        appCtx?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean("match_usb", on)?.apply()
+        scope.launch { if (!enabled.value) { if (on && lastSrc > 0) matchUsb(lastSrc) else restoreDefaultRate() } }
+    }
+
+    /** 176.4 -> 88.2, 192 -> 96 ...: the DSP chain is too heavy to run at 4x rates, and it still keeps the file's rate family. */
+    private fun capRate(sr: Int): Int {
+        var r = sr
+        while (r > 96000) r /= 2
+        return if (r < 44100) 48000 else r
+    }
+
+    private fun matchUsb(sr: Int): Unit = synchronized(lock) {
+        val ctx = appCtx ?: return@synchronized
+        val am = ctx.getSystemService(AudioManager::class.java) ?: return@synchronized
+        if (usbOutput(am) == null) { restoreDefaultRate(); return@synchronized }
+        val target = capRate(sr)
+        if (target == matchedRate) return@synchronized
+        val hw = NativeAudioBridge.startEngineEx(target, 0)
+        matchedRate = if (hw > 0) hw else target
+        curRate = matchedRate
+        DiagLog.log("USBRATE", "USB DAC: engine ${matchedRate} Hz (file $sr Hz)")
+    }
+
+    private fun restoreDefaultRate(): Unit = synchronized(lock) {
+        if (matchedRate == 0) return@synchronized
+        val am = appCtx?.getSystemService(AudioManager::class.java)
+        val def = am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
+        NativeAudioBridge.startEngineEx(def, 0)
+        curRate = def; matchedRate = 0
+        DiagLog.log("USBRATE", "engine back to $def Hz")
     }
 
     fun setEnabled(on: Boolean) {
@@ -74,12 +112,18 @@ object HiResDirect {
     fun onSourceRate(sr: Int) {
         if (sr < 8000) return
         lastSrc = sr
-        if (!enabled.value || sr == curRate) return
+        if (!enabled.value) { if (matchUsbRate.value) matchUsb(sr); return }
+        matchedRate = 0
+        if (sr == curRate) return
         applyRate(sr)
     }
 
     private fun reapply() {
-        if (!enabled.value || lastSrc <= 0) return
+        if (!enabled.value) {
+            if (lastSrc > 0 && matchUsbRate.value) scope.launch { matchedRate = 0; matchUsb(lastSrc) }
+            return
+        }
+        if (lastSrc <= 0) return
         scope.launch { applyRate(lastSrc) }
     }
 
@@ -191,6 +235,7 @@ object HiResDirect {
             bpDevice?.let { runCatching { am.clearPreferredMixerAttributes(attrs, it) } }
         }
         bpDevice = null
+        matchedRate = 0
         bitPerfect.value = false
         val def = am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
         NativeAudioBridge.startEngineEx(def, 0)

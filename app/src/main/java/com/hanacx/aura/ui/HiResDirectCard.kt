@@ -31,6 +31,17 @@ fun HiResDirectCard(tokens: AuraThemeTokens, alpha: Float) {
             }
             Switch(checked = on, onCheckedChange = { HiResDirect.setEnabled(it) })
         }
+        val match by HiResDirect.matchUsbRate
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("USB DAC: ใช้เรทตามไฟล์ (โหมดปกติ)", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "เมื่อเสียบ DAC และไม่ได้เปิด Direct: เปิดเอาต์พุตที่เรทของไฟล์ไม่เกิน 96 kHz (176.4→88.2, 192→96) แทนที่จะถูกบังคับที่ 48 kHz",
+                    color = tokens.textSecondary, fontSize = 11.sp, lineHeight = 15.sp
+                )
+            }
+            Switch(checked = match, onCheckedChange = { HiResDirect.setMatchUsbRate(it) })
+        }
         Text(
             "เมื่อเปิด: ข้าม EQ, Limiter, Reverb, Dither และทุกเอฟเฟกต์ (ปุ่ม BYPASS บนหัวจอจะติดไว้) เปิดสตรีมที่เรทตามไฟล์ และแอปเลือก Exclusive ให้ถ้า DAC รองรับ\n" +
                 "ต่อ USB DAC บน Android 14+: ขอให้ระบบใช้ Bit-Perfect ด้วย เพื่อไม่ให้ Android ผสมหรือรีแซมเปิลซ้ำ\n" +
