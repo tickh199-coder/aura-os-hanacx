@@ -533,6 +533,8 @@ internal fun DrawScope.drawCreature(
     type: String, x: Float, y: Float, angle: Float, sx: FloatArray, sy: FloatArray,
     c1: Color, c2: Color, t: Float, sub: Float, u: Float
 ) {
+    drawLifeAura(type, x, y, c1, c2, t, sub, u)
+    drawLifeTrail(type, sx, sy, c1, c2, t, sub, u)
     when (type) {
         "koi" -> drawFish(sx, sy, false, c1, c2, t, sub)
         "whale" -> drawFish(sx, sy, true, c1, c2, t, sub)
@@ -540,17 +542,33 @@ internal fun DrawScope.drawCreature(
         "phoenix" -> drawPhoenix(sx, sy, c1, c2, t, sub, max(0.5f, hypot(sx[0] - sx[1], sy[0] - sy[1]) / 9f))
         else -> {
             val s = u * 1.9f
+            val cs = cos(angle)
+            // smooth "turn around": squash the x axis through zero instead of snapping to the mirrored pose
+            val flipX = when (type) { "hummingbird", "butterfly", "fox", "cat" -> kotlin.math.tanh(cs * 3.2f); else -> 1f }
             val heading = angle * 180f / PI.toFloat()
+            val pitch = atan2(sin(angle), abs(cs)) * 180f / PI.toFloat()
             val tilt = when (type) {
-                "hummingbird" -> heading * 0.25f
-                "butterfly" -> heading * 0.15f
+                "hummingbird" -> pitch * 0.35f * (if (flipX < 0f) -1f else 1f)
+                "butterfly" -> pitch * 0.2f * (if (flipX < 0f) -1f else 1f)
+                "fox", "cat" -> pitch * 0.12f * (if (flipX < 0f) -1f else 1f)
                 "turtle" -> heading
                 else -> 0f
             }
-            val bob = when (type) { "cat" -> sin(t * 5f) * (2f + sub * 3f); "jellyfish" -> sin(t * 1.7f) * 3f; "lantern" -> sin(t * 1.4f) * 3f; "owl" -> sin(t * 2f) * 1.5f; else -> 0f }
-            withTransform({ translate(x, y + bob * u); rotate(tilt, Offset.Zero); scale(s, s, Offset.Zero) }) {
+            val bob = when (type) {
+                "cat" -> sin(t * 5f) * (2f + sub * 3f); "jellyfish" -> sin(t * 1.7f) * 3f; "lantern" -> sin(t * 1.4f) * 3f; "owl" -> sin(t * 2f) * 1.5f
+                "hummingbird" -> sin(t * 9f) * 0.8f + sin(t * 2.3f) * 2.2f      // hover jitter + slow drift
+                "butterfly" -> sin(t * 3.4f) * 3.5f                               // fluttery rise and fall
+                "fox" -> sin(t * 4f) * (1f + sub * 2f)
+                else -> 0f
+            }
+            val breathe = 1f + 0.018f * sin(t * 2.2f) + 0.03f * sub               // chest/body breathing, swells on bass
+            val jelly = if (type == "jellyfish") 1f + 0.07f * sin(t * 3.4f) else 1f
+            withTransform({
+                translate(x, y + bob * u); rotate(tilt, Offset.Zero)
+                scale(s * flipX * breathe * (2f - jelly), s * breathe * jelly, Offset.Zero)
+            }) {
                 when (type) {
-                    "hummingbird" -> drawHummingbird(c1, c2, t)
+                    "hummingbird" -> drawHummingbird(c1, c2, t * (1f + 0.25f * sub))
                     "butterfly" -> drawButterfly(c1, c2, t, sub)
                     "fox" -> drawFox(c1, c2, t)
                     "cat" -> drawCat(c1, c2, t)
@@ -561,5 +579,62 @@ internal fun DrawScope.drawCreature(
                 }
             }
         }
+    }
+    drawLifeSparkles(type, x, y, c1, c2, t, sub, u)
+}
+
+private fun lhash(i: Int): Float { var h = i * 374761393 + 668265263; h = (h xor (h ushr 13)) * 1274126177; return ((h xor (h ushr 16)) and 0xFFFF) / 65535f }
+
+/** Soft light pool around the animal: gives it presence and pulses with the kick drum. */
+private fun DrawScope.drawLifeAura(type: String, x: Float, y: Float, c1: Color, c2: Color, t: Float, sub: Float, u: Float) {
+    val r = (when (type) { "whale" -> 70f; "dragon" -> 58f; "koi", "phoenix" -> 46f; else -> 34f }) * u * (1f + 0.25f * sub + 0.05f * sin(t * 1.7f))
+    drawCircle(Brush.radialGradient(listOf(c1.copy(alpha = 0.16f + 0.14f * sub), c2.copy(alpha = 0.05f), Color.Transparent), Offset(x, y), r), r, Offset(x, y))
+}
+
+/** Particles shed along the path: bubbles for swimmers, embers for fire, glitter for fliers, spirit-fire for the fox, etc. */
+private fun DrawScope.drawLifeTrail(type: String, sx: FloatArray, sy: FloatArray, c1: Color, c2: Color, t: Float, sub: Float, u: Float) {
+    val n = 14
+    for (i in 2 until n) {
+        val f = i / n.toFloat()
+        val fade = (1f - f)
+        val ph = lhash(i * 31 + type.length) * 6.28f
+        val jx = sin(t * 1.9f + ph) * 5f * u * f
+        val jy = cos(t * 1.3f + ph) * 5f * u * f
+        val px = sx[i] + jx; val py = sy[i] + jy
+        when (type) {
+            "koi", "whale", "jellyfish", "turtle" -> {
+                val rise = ((t * 0.5f + lhash(i) * 3f) % 1f) * 14f * u
+                if (i % 2 == 0) drawCircle(Color.White.copy(alpha = 0.28f * fade), (1.2f + 2.2f * lhash(i + 5)) * u, Offset(px, py - rise), style = Stroke(0.8f * u))
+            }
+            "phoenix" -> {
+                val rise = ((t * 0.9f + lhash(i) * 3f) % 1f) * 18f * u
+                drawCircle(mix(c2, c1, f).copy(alpha = 0.6f * fade), (1.6f - f) * 1.8f * u, Offset(px, py - rise))
+            }
+            "dragon" -> if (i % 3 == 0) drawCircle(c2.copy(alpha = 0.4f * fade), 1.4f * u, Offset(px, py + ((t * 0.7f + lhash(i)) % 1f) * 10f * u))
+            "butterfly", "hummingbird", "lantern" -> {
+                val tw = abs(sin(t * 4f + ph))
+                drawCircle(mix(c1, Color.White, 0.5f).copy(alpha = 0.5f * fade * tw), 1.5f * u, Offset(px, py))
+                drawCircle(c2.copy(alpha = 0.12f * fade * tw), 4.5f * u, Offset(px, py))
+            }
+            "fox" -> if (i % 2 == 1) { // spirit-fire wisps
+                val fl = 0.5f + 0.5f * sin(t * 6f + ph)
+                drawCircle(c2.copy(alpha = 0.55f * fade * fl), 2.2f * u * (1f - 0.5f * f), Offset(px, py - 3f * u * fl))
+                drawCircle(c1.copy(alpha = 0.18f * fade), 6f * u * (1f - 0.5f * f), Offset(px, py))
+            }
+            else -> if (i % 3 == 0) drawCircle(c1.copy(alpha = 0.35f * fade), 1.3f * u, Offset(px, py))   // cat / owl: faint dust
+        }
+    }
+}
+
+/** Foreground twinkles that orbit the head so the animal never looks static. */
+private fun DrawScope.drawLifeSparkles(type: String, x: Float, y: Float, c1: Color, c2: Color, t: Float, sub: Float, u: Float) {
+    val r = (when (type) { "whale" -> 40f; "dragon" -> 34f; else -> 20f }) * u
+    for (k in 0 until 3) {
+        val a = t * (0.8f + 0.3f * k) + k * 2.1f
+        val tw = 0.3f + 0.7f * abs(sin(t * 2.5f + k * 1.7f))
+        val px = x + cos(a) * r * (1f + 0.3f * sub); val py = y + sin(a) * r * 0.7f
+        drawCircle(Color.White.copy(alpha = 0.7f * tw), 0.9f * u, Offset(px, py))
+        drawLine(c2.copy(alpha = 0.35f * tw), Offset(px - 2.4f * u, py), Offset(px + 2.4f * u, py), 0.6f * u)
+        drawLine(c2.copy(alpha = 0.35f * tw), Offset(px, py - 2.4f * u), Offset(px, py + 2.4f * u), 0.6f * u)
     }
 }

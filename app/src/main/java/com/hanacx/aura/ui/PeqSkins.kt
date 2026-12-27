@@ -160,8 +160,11 @@ class PeqScene {
             for (i in 0 until 18) { a.sx[i] = a.x - i * seg0; a.sy[i] = a.y }
             a.init = true
         }
-        val tx = w * 0.5f + cos(time * 0.55f * speed + (if (a.primary) 0f else 2.2f)) * (w * 0.32f)
-        val ty = curveY(tx) - if (a.primary) 26f else -24f
+        val ph0 = if (a.primary) 0f else 2.2f
+        // main orbit + slower figure-8 wander + occasional curious dips; bass lifts them slightly
+        val tx = w * 0.5f + cos(time * 0.55f * speed + ph0) * (w * 0.30f) + sin(time * 1.3f * speed + ph0 * 2f) * w * 0.04f
+        val ty = curveY(tx) - (if (a.primary) 26f else -24f) * dens * 0.5f +
+            sin(time * 0.9f * speed + ph0) * 14f * dens - sub * 14f * dens + (if (sin(time * 0.23f + ph0) > 0.92f) 30f * dens else 0f)
         a.vx += ((tx - a.x) * 1.6f - a.vx * 1.8f) * dt * speed
         a.vy += ((ty - a.y) * 1.6f - a.vy * 1.8f) * dt * speed
         a.x = a.x.coerceIn(24f, max(25f, w - 24f)) + a.vx * dt
