@@ -71,6 +71,7 @@ object NowPlayingLook {
     var coverInt by mutableIntStateOf(85)         // 20..100
     var coverBlur by mutableIntStateOf(14)        // 0..50
     var lyricsOn by mutableStateOf(true)
+    var autoLyrics by mutableStateOf(true)        // look for missing lyrics online by itself
     var vuOn by mutableStateOf(false)
     var lufsOn by mutableStateOf(false)
     var coverStyle by mutableStateOf("picdisc")
@@ -88,6 +89,7 @@ object NowPlayingLook {
         coverInt = p.getInt("ci", 85).coerceIn(20, 100)
         coverBlur = p.getInt("cl", 14).coerceIn(0, 50)
         lyricsOn = p.getBoolean("ly", true)
+        autoLyrics = p.getBoolean("al", true)
         vuOn = p.getBoolean("vu2", false)
         lufsOn = p.getBoolean("lu2", false)
         coverStyle = p.getString("cs", "picdisc") ?: "picdisc"
@@ -99,7 +101,7 @@ object NowPlayingLook {
         ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit()
             .putInt("lg", lyricsGlass).putInt("op", npOpacity).putBoolean("cb", clearBehind)
             .putBoolean("ao", ambientOn).putInt("am", ambient).putBoolean("cv", coverBg)
-            .putInt("ci", coverInt).putInt("cl", coverBlur).putBoolean("ly", lyricsOn).putBoolean("vu2", vuOn).putBoolean("lu2", lufsOn)
+            .putInt("ci", coverInt).putInt("cl", coverBlur).putBoolean("ly", lyricsOn).putBoolean("al", autoLyrics).putBoolean("vu2", vuOn).putBoolean("lu2", lufsOn)
             .putString("cs", coverStyle).putBoolean("cm", coverMotion).putInt("sb", stageBg).apply()
     }
 
@@ -119,23 +121,21 @@ object OnlineLyrics {
     fun cached(ctx: Context, key: String): String? =
         mem[key] ?: runCatching { file(ctx, key).takeIf { it.exists() }?.readText()?.also { mem[key] = it } }.getOrNull()
 
-    /** Returns the lyric text (synced if available) or null. */
-    suspend fun fetch(ctx: Context, key: String, title: String, artist: String): String? = withContext(Dispatchers.IO) {
-        runCatching {
-            val q = URLEncoder.encode("$artist $title".trim(), "UTF-8")
-            val c = URL("https://lrclib.net/api/search?q=$q").openConnection() as HttpURLConnection
-            c.connectTimeout = 8000; c.readTimeout = 8000
-            c.setRequestProperty("User-Agent", "AURA-OS-HANACX/1.0")
-            val arr = try { JSONArray(c.inputStream.bufferedReader().readText()) } finally { c.disconnect() }
-            var best: String? = null
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val synced = o.optString("syncedLyrics").takeIf { it.isNotBlank() && it != "null" }
-                if (synced != null) { best = synced; break }
-                if (best == null) best = o.optString("plainLyrics").takeIf { it.isNotBlank() && it != "null" }
-            }
-            best?.also { file(ctx, key).writeText(it); mem[key] = it }
-        }.getOrNull()
+    fun store(ctx: Context, key: String, text: String) { runCatching { file(ctx, key).writeText(text) }; mem[key] = text }
+
+    private fun miss(ctx: Context, key: String) = File(file(ctx, key).path + ".miss")
+    /** True when an automatic search for this song found nothing in the last 3 days (avoids asking again at every play). */
+    fun missedRecently(ctx: Context, key: String): Boolean =
+        runCatching { miss(ctx, key).let { it.exists() && System.currentTimeMillis() - it.lastModified() < 3L * 86400_000 } }.getOrDefault(false)
+    fun clearMiss(ctx: Context, key: String) { runCatching { miss(ctx, key).delete() } }
+
+    /** Best match automatically (a confident one only), saved to the cache. Returns the lyric text or null. */
+    suspend fun fetch(ctx: Context, key: String, title: String, artist: String, durationMs: Long = 0L): String? {
+        val best = runCatching { LyricsSearch.search(title, artist, durationMs).firstOrNull { it.score >= 45 } }.getOrNull()
+        val text = best?.let { LyricsSearch.textOf(it) }
+        if (text == null) { runCatching { miss(ctx, key).writeText("0") }; return null }
+        store(ctx, key, text); clearMiss(ctx, key)
+        return text
     }
 }
 
@@ -204,10 +204,30 @@ fun NowPlayingScreen(
         if (fromFile.isNotEmpty()) fromFile else if (inFile.isNotEmpty()) inFile else online?.let { parseLyrics(it) } ?: emptyList()
     }
 
+    var showLyricsSearch by remember { mutableStateOf(false) }
+    val linesNow by rememberUpdatedState(lines)
+    // Like the FiiO app: a song without lyrics is looked up online by itself (once, then remembered for 3 days).
+    LaunchedEffect(track?.uri, look.autoLyrics) {
+        val t = track ?: return@LaunchedEffect
+        if (!look.autoLyrics || isRadio || !com.hanacx.aura.audio.NetWatch.online) return@LaunchedEffect
+        kotlinx.coroutines.delay(1800)                      // let the file / embedded lyrics load first
+        if (linesNow.isNotEmpty() || OnlineLyrics.missedRecently(ctx, key)) return@LaunchedEffect
+        status = "กำลังค้นหาเนื้อเพลงออนไลน์…"
+        OnlineLyrics.fetch(ctx, key, t.title, t.artist, durationMs)
+        status = ""
+    }
+    LaunchedEffect(status) { if (status.isNotEmpty() && !status.startsWith("กำลัง")) { kotlinx.coroutines.delay(3500); status = "" } }
+
     val lrcPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
         if (u != null) { runCatching { ctx.contentResolver.takePersistableUriPermission(u, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }; onLyricsFile(u) }
     }
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) onCover(u) }
+
+    if (showLyricsSearch && track != null) {
+        LyricsSearchDialog(track.title, track.artist, durationMs, tokens,
+            onPick = { text -> OnlineLyrics.store(ctx, key, text); OnlineLyrics.clearMiss(ctx, key); showLyricsSearch = false; status = "" },
+            onDismiss = { showLyricsSearch = false })
+    }
 
     val pos = (PlayClock.ms(playToken, isPlaying)).coerceIn(0L, if (durationMs > 0) durationMs else Long.MAX_VALUE)
 
@@ -304,7 +324,7 @@ fun NowPlayingScreen(
                 }
 
                 // lyrics glass card
-                if (look.lyricsOn && !isRadio) {
+                if (look.lyricsOn && !isRadio && (lines.isNotEmpty() || status.isNotEmpty())) {      // no lyrics: no empty frame
                     Spacer(Modifier.height(12.dp))
                     val shape = RoundedCornerShape(18.dp)
                     Box(
@@ -316,7 +336,7 @@ fun NowPlayingScreen(
                     ) {
                         if (lines.isEmpty()) {
                             Text(
-                                if (status.isNotEmpty()) status else "ยังไม่มีเนื้อเพลง — กดเมนู ⋮ เพื่อเลือกไฟล์ .lrc/.txt หรือค้นหาออนไลน์",
+                                status,
                                 color = tokens.textMuted, fontSize = 12.sp, textAlign = TextAlign.Center
                             )
                         } else {
@@ -569,16 +589,10 @@ fun NowPlayingScreen(
                         back("เนื้อเพลง")
                         toggle("แสดงเนื้อเพลง", look.lyricsOn) { look.lyricsOn = it }
                         item(Icons.Rounded.Description, "เลือกไฟล์ .lrc / .txt", "เนื้อเพลงซิงก์เวลา") { closeMenu(); lrcPicker.launch(arrayOf("*/*")) }
-                        item(Icons.Rounded.Search, "ค้นหาเนื้อเพลงออนไลน์", "LRCLIB · ต้องใช้อินเทอร์เน็ต") {
+                        toggle("ค้นหาเนื้อเพลงอัตโนมัติเมื่อไม่มี", look.autoLyrics) { look.autoLyrics = it; look.save(ctx) }
+                        item(Icons.Rounded.Search, "ค้นหาเนื้อเพลงออนไลน์", "เลือกจากผลค้นหา · แก้คำค้นได้ · LRCLIB + NetEase") {
                             closeMenu()
-                            if (track == null) status = "ค้นหาออนไลน์ใช้กับเพลงในคลังเท่านั้น"
-                            else {
-                                status = "กำลังค้นหา…"
-                                scope.launch {
-                                    val r = OnlineLyrics.fetch(ctx, key, track.title, track.artist)
-                                    status = if (r == null) "ไม่พบเนื้อเพลงออนไลน์ (หรือไม่มีอินเทอร์เน็ต)" else ""
-                                }
-                            }
+                            if (track == null) status = "ค้นหาออนไลน์ใช้กับเพลงในคลังเท่านั้น" else showLyricsSearch = true
                         }
                     }
                     "transp" -> {
