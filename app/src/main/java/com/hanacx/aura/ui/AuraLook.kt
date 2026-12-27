@@ -118,6 +118,7 @@ object PeqLook {
     var bloom by mutableFloatStateOf(0.7f)
     var oled by mutableStateOf(false)
     var gpuWater by mutableStateOf(true)
+    var scenery by mutableStateOf(true)
 
     fun load(c: Context) {
         val p = c.getSharedPreferences(P, Context.MODE_PRIVATE)
@@ -128,16 +129,16 @@ object PeqLook {
         atmos = p.getString("at", "") ?: ""
         creatures = p.getBoolean("cr", true); companion = p.getBoolean("co", true)
         speed = p.getFloat("sp", 1f).coerceIn(0.3f, 2f); tension = p.getFloat("te", 0.85f).coerceIn(0f, 1f); bloom = p.getFloat("bl", 0.7f).coerceIn(0f, 1f)
-        oled = p.getBoolean("ol", false); gpuWater = p.getBoolean("gw", true)
+        oled = p.getBoolean("ol", false); gpuWater = p.getBoolean("gw", true); scenery = p.getBoolean("sc", true)
     }
     fun save(c: Context) {
         c.getSharedPreferences(P, Context.MODE_PRIVATE).edit().putBoolean("di", distill).putBoolean("re", showReal)
             .putFloat("dt", distillTol).putFloat("rs", realSpeed).putString("sk", skin).putString("cs", curveStyle)
             .putString("c1", c1).putString("c2", c2).putString("at", atmos).putBoolean("cr", creatures).putBoolean("co", companion)
-            .putFloat("sp", speed).putFloat("te", tension).putFloat("bl", bloom).putBoolean("ol", oled).putBoolean("gw", gpuWater).apply()
+            .putFloat("sp", speed).putFloat("te", tension).putFloat("bl", bloom).putBoolean("ol", oled).putBoolean("gw", gpuWater).putBoolean("sc", scenery).apply()
     }
     fun reset(c: Context) {
         distill = false; showReal = false; distillTol = 2f; realSpeed = 0.5f; skin = "classic"; curveStyle = ""; c1 = ""; c2 = ""; atmos = ""
-        creatures = true; companion = true; speed = 1f; tension = 0.85f; bloom = 0.7f; oled = false; gpuWater = true; save(c)
+        creatures = true; companion = true; speed = 1f; tension = 0.85f; bloom = 0.7f; oled = false; gpuWater = true; scenery = true; save(c)
     }
 }

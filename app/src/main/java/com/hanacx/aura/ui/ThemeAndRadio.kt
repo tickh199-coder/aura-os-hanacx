@@ -467,6 +467,7 @@ private fun PeqSkinSettings(tokens: AuraThemeTokens) {
     if (skin != null) {
         Text("เส้นกราฟ", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         PeqChips(listOf("" to "ตามสกิน") + PeqSkins.curves, { it == PeqLook.curveStyle }, tokens) { PeqLook.curveStyle = it; save() }
+        SwitchRow("ฉากพื้นหลัง/พื้น", "ภูเขา ป่า เมือง พื้นสะท้อน แสงลอด ตามแต่ละสกิน", PeqLook.scenery, tokens) { PeqLook.scenery = it; save() }
         SwitchRow("สัตว์ในกราฟ", "สัตว์ลอยตามเส้น EQ และขยับตามเบส", PeqLook.creatures, tokens) { PeqLook.creatures = it; save() }
         if (PeqLook.creatures) {
             Text("สัตว์หลัก", color = tokens.textMuted, fontSize = 11.sp)

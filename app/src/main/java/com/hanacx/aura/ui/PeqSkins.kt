@@ -380,6 +380,7 @@ fun DrawScope.drawSkinBackdrop(scene: PeqScene, skin: PeqSkin, shader: Any?, ole
     } else {
         drawRect(Brush.verticalGradient(listOf(bg1, bg2)))
     }
+    if (PeqLook.scenery) drawSkinScenery(skin, scene.time, scene.sub)
     // precision grid
     val gridC = if (skin.light) Color(0x14, 0x17, 0x2A, 0x14) else Color.White.copy(alpha = 0.065f)
     for (f in listOf(50f, 100f, 200f, 500f, 1000f, 2000f, 5000f, 10000f)) {
