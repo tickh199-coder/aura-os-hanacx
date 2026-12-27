@@ -446,12 +446,10 @@ public:
                 }
             }
         }
-        if (under > 0 && running) {
-            // Capture: count one starvation episode (not every silent frame while re-priming / source idle).
-            if (!adaptive) underrun_frames_.fetch_add(under, std::memory_order_relaxed);
-            else if (!cap_starving_) underrun_frames_.fetch_add(under, std::memory_order_relaxed);
-        }
-        cap_starving_ = adaptive && under > 0;
+        // Count one starvation episode (its first burst), not every silent frame: an idle engine between tracks, or
+        // a finished playlist, would otherwise add millions of "underrun" frames that are not glitches.
+        if (under > 0 && running && !cap_starving_) underrun_frames_.fetch_add(under, std::memory_order_relaxed);
+        cap_starving_ = under > 0;
         if (d.takeClearedFlag() && static_cast<uint32_t>(deck) == active_deck_.load(std::memory_order_relaxed)) {
             ramp_in_pos_ = 0;
             ramp_in_len_ = std::max<uint32_t>(32, hw / 125);   // ~8 ms
