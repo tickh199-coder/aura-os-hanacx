@@ -15,7 +15,7 @@ enum class ExternalCaptureMode(val label: String) {
 }
 enum class LabMode(val label: String) {
     QUICK("Quick Lab"), TONE("Tone & EQ"), VOCAL("Vocal & Clarity"),
-    DYNAMICS("Bass & Dynamics"), SPATIAL("Spatial & Room"), NEURAL("Neural & Monitor")
+    DYNAMICS("Bass & Dynamics"), SPATIAL("Spatial & Room"), RACK("Plugin Rack"), NEURAL("Neural & Monitor")
 }
 enum class AnalyzerViewMode(val label: String) {
     RTA_PEQ("64-Band RTA + PEQ"),
@@ -271,6 +271,18 @@ data class DspConfig(
     /** Sub Focus: soft-saturated, tight sub weight below subFocusHz; the vocal band is untouched. */
     val subFocusPct: Float = 0f,
     val subFocusHz: Float = 70f,
+    // ---- Plugin Rack: Vocal Ensemble (0 = off), Tape Warmth (mix 0 = off), Mid/Side Widener (100 = neutral)
+    val ensMixPct: Float = 0f,
+    val ensVoices: Float = 6f,
+    val ensPitchCents: Float = 14f,
+    val ensTimeMs: Float = 25f,
+    val ensWidthPct: Float = 80f,
+    val tapeDrivePct: Float = 35f,
+    val tapeToneHz: Float = 14000f,
+    val tapeBumpDb: Float = 1.5f,
+    val tapeMixPct: Float = 0f,
+    val msWidthPct: Float = 100f,
+    val msMonoHz: Float = 0f,
     val crossfeedOn: Boolean = false,
     val crossfeedLevelDb: Float = 4.5f,
     val crossfeedFc: Float = 700f,
@@ -321,7 +333,7 @@ data class DspConfig(
     )
 ) {
     fun toNativeVector(): FloatArray {
-        val out = FloatArray(62 + 32 * 5 + 4 * 8 + 4 * 3 + 7 + 17 + 3) // 293 floats exact
+        val out = FloatArray(62 + 32 * 5 + 4 * 8 + 4 * 3 + 7 + 17 + 3 + 11) // 304 floats exact
         var k = 0
         fun put(v: Float) { out[k++] = v }
         fun putB(b: Boolean) { out[k++] = if (b) 1f else 0f }
@@ -369,6 +381,9 @@ data class DspConfig(
         for (b in 0 until 3) put(kb[b].relMs)
         put(captureLatencyMode.toFloat())
         put(roomLowCutHz); put(subFocusPct); put(subFocusHz)
+        put(ensMixPct); put(ensVoices); put(ensPitchCents); put(ensTimeMs); put(ensWidthPct)
+        put(tapeDrivePct); put(tapeToneHz); put(tapeBumpDb); put(tapeMixPct)
+        put(msWidthPct); put(msMonoHz)
         return out
     }
 }

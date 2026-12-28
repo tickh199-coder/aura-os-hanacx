@@ -12,7 +12,7 @@ The owner has given standing permission to choose upgrades (UI or audio quality/
 - Nothing has been verified on a real device by the author: say so when reporting, and prefer changes that add diagnostics for the next report.
 
 ## Hard constraints (each one bit us before)
-- DSP parameter vector: `DspConfig.toNativeVector()` (AuraState.kt) must stay in lock-step with the `kVec` parser in `audio_engine.cpp` and the `#[repr(C)] HanacxDspParams` in Rust; `sizeof` is asserted in `hanacx_ffi.hpp` and a Rust test. Currently 293 floats / 1168 bytes (last additions: roomLowCutHz, subFocusPct, subFocusHz after captureLatencyMode). Telemetry is 192 floats (index map in AuraState.kt `EngineTelemetry`; 123 resonance cut, 124-126 kick-sidechain GR per band, 127 kick hit).
+- DSP parameter vector: `DspConfig.toNativeVector()` (AuraState.kt) must stay in lock-step with the `kVec` parser in `audio_engine.cpp` and the `#[repr(C)] HanacxDspParams` in Rust; `sizeof` is asserted in `hanacx_ffi.hpp` and a Rust test. Currently 304 floats / 1212 bytes (last additions after captureLatencyMode: roomLowCutHz, subFocus x2, plugin rack: ensemble x5, tape x4, mid-side x2). Telemetry is 192 floats (index map in AuraState.kt `EngineTelemetry`; 123 resonance cut, 124-126 kick-sidechain GR per band, 127 kick hit).
 - `auto_preamp_on` is 0 off / 1 safe / 2 balanced.
 - Package `com.hanacx.aura.ui` shadows `Text`, `Switch`, `Slider` with local versions: never import material3's there. `SwitchRow` in ThemeAndRadio.kt is private.
 - Inside `graphicsLayer {}` use `this.alpha` when a parameter named `alpha` exists. `android.util.LruCache` uses `put/get`. In `NativeAudioBridge.kt` a `private set` must stay directly under its property.

@@ -49,6 +49,9 @@ extern "C" {
         float kick_on, kick_sens, kick_pass_ms, kick_x1, kick_x2;
         float kick_depth_db[3], kick_atk_ms[3], kick_hold_ms[3], kick_rel_ms[3];
         float room_lowcut_hz, sub_focus_pct, sub_focus_hz;
+        float ens_mix_pct, ens_voices, ens_pitch_cents, ens_time_ms, ens_width_pct;
+        float tape_drive_pct, tape_tone_hz, tape_bump_db, tape_mix_pct;
+        float ms_width_pct, ms_mono_hz;
     };
 
     void* hanacx_create(uint32_t sample_rate);
@@ -68,4 +71,4 @@ extern "C" {
 static_assert(sizeof(PeqBandCfg) == 20, "PeqBandCfg layout mismatch with Rust");
 static_assert(sizeof(DynEqBandCfg) == 32, "DynEqBandCfg layout mismatch with Rust");
 static_assert(sizeof(StemCfg) == 12, "StemCfg layout mismatch with Rust");
-static_assert(sizeof(HanacxDspParams) == 1168, "HanacxDspParams layout mismatch with Rust/Kotlin");
+static_assert(sizeof(HanacxDspParams) == 1212, "HanacxDspParams layout mismatch with Rust/Kotlin");

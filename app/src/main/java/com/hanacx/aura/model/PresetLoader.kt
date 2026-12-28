@@ -67,6 +67,7 @@ private fun config(o: JSONObject): DspConfig {
         limClipPct = f("limClipPct", d.limClipPct),
         roomBleedPct = f("roomBleedPct", d.roomBleedPct),
         roomLowCutHz = f("roomLowCutHz", d.roomLowCutHz), subFocusPct = f("subFocusPct", d.subFocusPct), subFocusHz = f("subFocusHz", d.subFocusHz),
+        ensMixPct = f("ensMixPct", d.ensMixPct), ensVoices = f("ensVoices", d.ensVoices), ensPitchCents = f("ensPitchCents", d.ensPitchCents), ensTimeMs = f("ensTimeMs", d.ensTimeMs), ensWidthPct = f("ensWidthPct", d.ensWidthPct), tapeDrivePct = f("tapeDrivePct", d.tapeDrivePct), tapeToneHz = f("tapeToneHz", d.tapeToneHz), tapeBumpDb = f("tapeBumpDb", d.tapeBumpDb), tapeMixPct = f("tapeMixPct", d.tapeMixPct), msWidthPct = f("msWidthPct", d.msWidthPct), msMonoHz = f("msMonoHz", d.msMonoHz),
         vbassPct = f("vbassPct", d.vbassPct),
         vbassFreq = f("vbassFreq", d.vbassFreq),
         vbassWarmthPct = f("vbassWarmthPct", d.vbassWarmthPct),

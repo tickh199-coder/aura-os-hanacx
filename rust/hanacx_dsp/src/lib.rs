@@ -131,6 +131,17 @@ pub struct HanacxDspParams {
     pub room_lowcut_hz: f32,
     pub sub_focus_pct: f32,
     pub sub_focus_hz: f32,
+    pub ens_mix_pct: f32,
+    pub ens_voices: f32,
+    pub ens_pitch_cents: f32,
+    pub ens_time_ms: f32,
+    pub ens_width_pct: f32,
+    pub tape_drive_pct: f32,
+    pub tape_tone_hz: f32,
+    pub tape_bump_db: f32,
+    pub tape_mix_pct: f32,
+    pub ms_width_pct: f32,
+    pub ms_mono_hz: f32,
 }
 
 impl Default for HanacxDspParams {
@@ -174,6 +185,8 @@ impl Default for HanacxDspParams {
         p.kick_depth_db = [-9.0, -3.0, 0.0]; p.kick_atk_ms = [1.5, 2.0, 2.0];
         p.kick_hold_ms = [40.0, 30.0, 20.0]; p.kick_rel_ms = [160.0, 110.0, 80.0];
         p.room_lowcut_hz = 130.0; p.sub_focus_hz = 70.0;
+        p.ens_voices = 6.0; p.ens_pitch_cents = 14.0; p.ens_time_ms = 25.0; p.ens_width_pct = 80.0;
+        p.tape_tone_hz = 14000.0; p.ms_width_pct = 100.0;
         p.loud_target_lufs = -14.0;
         p.loud_max_boost_db = 9.0;
         p.peq_count = 10;
@@ -559,6 +572,9 @@ pub struct HanacxEngine {
     ex_lp: [f64; 4], ex_hp: [f64; 2],
     vb_lp: [f64; 4], vb_env: [f64; 2], vb_hp: [f64; 4], vb_out_lp: [f64; 4],
     sf_lp: [f64; 4],
+    ens_buf: Vec<f64>, ens_pos: usize, ens_ph: [f64; 8], ens_in: [f64; 3],
+    tp_lo: [f64; 2], tp_tone: [f64; 2],
+    ms_lp: f64,
     air_hp: [f64; 2], air_u: [f64; 2], air_f: [f64; 2],
     glue_sc_hp: [f64; 2], glue_env: f64, glue_gr: f64,
     haas_l: Vec<f64>, haas_r: Vec<f64>, haas_pos: usize,
@@ -621,6 +637,9 @@ impl HanacxEngine {
             ex_lp: [0.0; 4], ex_hp: [0.0; 2],
             vb_lp: [0.0; 4], vb_env: [0.0; 2], vb_hp: [0.0; 4], vb_out_lp: [0.0; 4],
             sf_lp: [0.0; 4],
+            ens_buf: vec![0.0; ((fs * 0.12) as usize).max(1024)], ens_pos: 0, ens_ph: [0.0, 0.9, 1.8, 2.7, 3.6, 4.5, 5.4, 6.3], ens_in: [0.0; 3],
+            tp_lo: [0.0; 2], tp_tone: [0.0; 2],
+            ms_lp: 0.0,
             air_hp: [0.0; 2], air_u: [0.0; 2], air_f: [0.0; 2],
             glue_sc_hp: [0.0; 2], glue_env: 0.0, glue_gr: 0.0,
             haas_l: vec![0.0; haas_len], haas_r: vec![0.0; haas_len], haas_pos: 0,
@@ -982,6 +1001,28 @@ impl HanacxEngine {
         let sf_g = sf_amt * 1.0;
         let sf_drive = 1.6 + 1.4 * sf_amt;
 
+        // ---- Plugin rack: Vocal Ensemble, Tape, Mid/Side
+        let ens_mix = (p.ens_mix_pct as f64 / 100.0).clamp(0.0, 1.0);
+        let ens_n = (p.ens_voices.round() as usize).clamp(2, 8);
+        let ens_len = self.ens_buf.len();
+        const ENS_FRAC: [f64; 8] = [0.15, 0.55, 0.9, 0.35, 0.7, 0.25, 0.8, 0.45];
+        const ENS_RATE: [f64; 8] = [0.23, 0.31, 0.19, 0.37, 0.27, 0.43, 0.21, 0.33];
+        const ENS_PAN: [f64; 8] = [-0.8, 0.6, -0.3, 0.9, -0.6, 0.3, -0.95, 0.15];
+        let ens_wid = (p.ens_width_pct as f64 / 100.0).clamp(0.0, 1.0);
+        let ens_t = (p.ens_time_ms as f64).clamp(0.0, 40.0);
+        let ens_c = (p.ens_pitch_cents as f64).clamp(0.0, 40.0);
+        let ens_hp_a = 1.0 - (-2.0 * PI * 200.0 / fs).exp();
+        let ens_lp_a = 1.0 - (-2.0 * PI * 5000.0 / fs).exp();
+        let ens_scale = ens_mix * 1.1 / (ens_n as f64).sqrt();
+        let tp_mix = (p.tape_mix_pct as f64 / 100.0).clamp(0.0, 1.0);
+        let tp_dr = 1.0 + (p.tape_drive_pct as f64 / 100.0).clamp(0.0, 1.0) * 5.0;
+        let tp_bump = 10.0_f64.powf((p.tape_bump_db as f64).clamp(0.0, 6.0) / 20.0) - 1.0;
+        let tp_lo_a = 1.0 - (-2.0 * PI * 75.0 / fs).exp();
+        let tp_tone_a = 1.0 - (-2.0 * PI * (p.tape_tone_hz as f64).clamp(2000.0, 20000.0) / fs).exp();
+        let ms_g = (p.ms_width_pct as f64 / 100.0).clamp(0.0, 2.0);
+        let ms_mono = p.ms_mono_hz as f64 >= 20.0;
+        let ms_a = 1.0 - (-2.0 * PI * (p.ms_mono_hz as f64).clamp(20.0, 400.0) / fs).exp();
+
         let air_g = (p.air_pct as f64 / 100.0) * 1.8;
         let air_a = 1.0 - (-2.0 * PI * 5000.0 / fs).exp();
 
@@ -1225,6 +1266,52 @@ impl HanacxEngine {
                     let dense = (low * sf_drive).tanh() / sf_drive;
                     if ch == 0 { l += dense * sf_g; } else { r += dense * sf_g; }
                 }
+            }
+            if ens_mix > 0.001 {
+                // vocal-band mono feed (200 Hz - 5 kHz keeps bass and cymbals out of the choir)
+                let mid = 0.5 * (l + r);
+                self.ens_in[0] += ens_lp_a * (mid - self.ens_in[0]);
+                self.ens_in[1] += ens_hp_a * (self.ens_in[0] - self.ens_in[1]);
+                let vox = self.ens_in[0] - self.ens_in[1];
+                self.ens_buf[self.ens_pos] = vox;
+                let (mut el, mut er) = (0.0, 0.0);
+                for v in 0..ens_n {
+                    let f = ENS_RATE[v];
+                    // delay wobble amplitude from the requested pitch drift: ratio dev = c/1200*ln2 = D * 2*pi*f
+                    let dev = ens_c / 1200.0 * std::f64::consts::LN_2;
+                    let depth = (dev / (2.0 * PI * f)).min(0.012);
+                    self.ens_ph[v] += 2.0 * PI * f / fs;
+                    if self.ens_ph[v] > 2.0 * PI { self.ens_ph[v] -= 2.0 * PI; }
+                    let dly = (0.008 + ens_t * 0.001 * ENS_FRAC[v] + depth * (1.0 + self.ens_ph[v].sin())) * fs;
+                    let rp = self.ens_pos as f64 - dly;
+                    let rp = if rp < 0.0 { rp + ens_len as f64 } else { rp };
+                    let i0 = rp.floor() as usize % ens_len;
+                    let i1 = (i0 + 1) % ens_len;
+                    let fr = rp - rp.floor();
+                    let s = self.ens_buf[i0] * (1.0 - fr) + self.ens_buf[i1] * fr;
+                    let ang = (ENS_PAN[v] * ens_wid + 1.0) * PI / 4.0;
+                    el += s * ang.cos(); er += s * ang.sin();
+                }
+                self.ens_pos = (self.ens_pos + 1) % ens_len;
+                l += el * ens_scale; r += er * ens_scale;
+            }
+            if tp_mix > 0.001 {
+                for ch in 0..2 {
+                    let x = if ch == 0 { l } else { r };
+                    self.tp_lo[ch] += tp_lo_a * (x - self.tp_lo[ch]);
+                    let sat = (x * tp_dr).tanh() / tp_dr;
+                    let wet = sat + self.tp_lo[ch] * tp_bump;
+                    self.tp_tone[ch] += tp_tone_a * (wet - self.tp_tone[ch]);
+                    let y = x + (self.tp_tone[ch] - x) * tp_mix;
+                    if ch == 0 { l = y; } else { r = y; }
+                }
+            }
+            if (ms_g - 1.0).abs() > 0.001 || ms_mono {
+                let m = 0.5 * (l + r);
+                let mut s = 0.5 * (l - r);
+                if ms_mono { self.ms_lp += ms_a * (s - self.ms_lp); s -= self.ms_lp; }   // bass side signal removed: sub stays mono
+                s *= ms_g;
+                l = m + s; r = m - s;
             }
             if air_g > 0.0 {
                 for ch in 0..2 {
@@ -1795,8 +1882,41 @@ mod tests {
     }
 
     #[test]
+    fn rack_ensemble_widens_vocals_ms_keeps_bass_mono_tape_is_bounded() {
+        fn run(f: impl Fn(&mut HanacxDspParams), l_sig: impl Fn(f64) -> f64) -> (f64, f64, f32) {
+            let mut eng = HanacxEngine::new(FS as u32);
+            let mut p = HanacxDspParams::default();
+            p.auto_preamp_on = 0; p.loudness_match_on = 0; p.limiter_on = 0; p.stage_pct = 0.0; p.depth_pct = 0.0; p.width_pct = 100.0; p.dither_mode = 0.0;
+            f(&mut p); eng.update_params(&p);
+            let mut tel = [0.0f32; TELEMETRY_LEN];
+            let (mut ss, mut mm, mut pk) = (0.0, 0.0, 0.0f32);
+            for blk in 0..30 {
+                let mut buf = vec![0.0f32; 2 * 4800];
+                for n in 0..4800 { let v = l_sig((blk * 4800 + n) as f64 / FS) as f32; buf[2 * n] = v; buf[2 * n + 1] = v; }
+                eng.process_block(&mut buf, 4800, &mut tel);
+                if blk >= 15 { for n in 0..4800 {
+                    let (l, r) = (buf[2 * n] as f64, buf[2 * n + 1] as f64);
+                    ss += ((l - r) * 0.5).powi(2); mm += ((l + r) * 0.5).powi(2); pk = pk.max(buf[2 * n].abs());
+                    assert!(buf[2 * n].is_finite());
+                } }
+            }
+            (ss, mm, pk)
+        }
+        let voice = |t: f64| (2.0 * PI * 440.0 * t).sin() * 0.2 + (2.0 * PI * 880.0 * t).sin() * 0.1;
+        let (s0, _, _) = run(|_| {}, voice);
+        let (s1, m1, _) = run(|p| p.ens_mix_pct = 60.0, voice);
+        assert!(s0 < 1e-9, "mono input must be mono without the rack");
+        assert!(s1 > 1e-4 && s1 < m1, "ensemble must add stereo spread but stay lower than the centre: side {s1} mid {m1}");
+        let bass = |t: f64| (2.0 * PI * 50.0 * t).sin() * 0.3;
+        let (sb, mb, _) = run(|p| { p.ens_mix_pct = 100.0; p.ms_width_pct = 180.0; p.ms_mono_hz = 120.0; }, bass);
+        assert!(sb < mb * 0.01, "bass must stay centred (side {sb}, mid {mb})");
+        let (_, _, pk) = run(|p| { p.tape_mix_pct = 100.0; p.tape_drive_pct = 100.0; p.tape_bump_db = 6.0; }, |t| (2.0 * PI * 100.0 * t).sin() * 0.9);
+        assert!(pk < 1.6, "tape saturation must stay bounded, peak {pk}");
+    }
+
+    #[test]
     fn params_layout_matches_cpp_header() {
-        assert_eq!(std::mem::size_of::<HanacxDspParams>(), 1168);
+        assert_eq!(std::mem::size_of::<HanacxDspParams>(), 1212);
     }
 
     #[test]

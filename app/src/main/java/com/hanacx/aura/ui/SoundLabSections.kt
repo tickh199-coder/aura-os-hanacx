@@ -265,6 +265,8 @@ fun SoundLabScreen(
                             )
                         }
 
+                        LabMode.RACK -> PluginRackSection(dsp, tokens, alpha, onUpdateDsp)
+
                         LabMode.NEURAL -> {
                             BestSoundMasterCard(dsp, telemetry, spectrum64, isPlaying, tokens, alpha, onUpdateDsp)
                             NeuralInsightCard(dsp, spectrum64, isPlaying, tokens, alpha, onUpdateDsp)
@@ -2024,5 +2026,76 @@ private fun MainKnobGrid(dsp: DspConfig, tokens: AuraThemeTokens, onUpdate: (Dsp
                 row.forEach { c -> Box(Modifier.weight(1f)) { c() } }
             }
         }
+    }
+}
+
+
+// ------------------------------------------------------------------ Plugin Rack
+
+@Composable
+private fun RackSwitch(on: Boolean, tokens: AuraThemeTokens, onToggle: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(8.dp)).background(if (on) tokens.accent else tokens.hairline).clickable(onClick = onToggle)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) { Text(if (on) "ON" else "OFF", color = if (on) tokens.accentFg else tokens.textSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+}
+
+@Composable
+private fun PluginRackSection(dsp: DspConfig, tokens: AuraThemeTokens, alpha: Float, onUpdateDsp: (DspConfig) -> Unit) {
+    // One-tap looks. They only set the rack modules; the rest of the chain is left as the user has it.
+    ProCard("Plugin Rack", "โมดูลเสียงเปิด/ปิดได้ ปรับละเอียดได้ — Vocal Ensemble · Sub Focus · Tape · Mid/Side", tokens, alpha) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallActionPill("Choir Stage", tokens.accent, tokens.accentFg, Modifier.weight(1f)) {
+                onUpdateDsp(dsp.copy(ensMixPct = 45f, ensVoices = 8f, ensPitchCents = 16f, ensTimeMs = 28f, ensWidthPct = 85f, roomMixPct = maxOf(dsp.roomMixPct, 18f), roomLowCutHz = maxOf(dsp.roomLowCutHz, 300f)))
+            }
+            SmallActionPill("Full Bass", tokens.elevated, tokens.textPrimary, Modifier.weight(1f)) {
+                onUpdateDsp(dsp.copy(subFocusPct = 60f, subFocusHz = 65f, roomLowCutHz = maxOf(dsp.roomLowCutHz, 320f), msMonoHz = 120f))
+            }
+            SmallActionPill("Vintage Tape", tokens.elevated, tokens.textPrimary, Modifier.weight(1f)) {
+                onUpdateDsp(dsp.copy(tapeMixPct = 70f, tapeDrivePct = 40f, tapeBumpDb = 2f, tapeToneHz = 11000f))
+            }
+            SmallActionPill("Reset", tokens.elevated, tokens.textSecondary, Modifier.weight(0.7f)) {
+                val d = DspConfig()
+                onUpdateDsp(dsp.copy(
+                    ensMixPct = d.ensMixPct, ensVoices = d.ensVoices, ensPitchCents = d.ensPitchCents, ensTimeMs = d.ensTimeMs, ensWidthPct = d.ensWidthPct,
+                    tapeDrivePct = d.tapeDrivePct, tapeToneHz = d.tapeToneHz, tapeBumpDb = d.tapeBumpDb, tapeMixPct = d.tapeMixPct,
+                    msWidthPct = d.msWidthPct, msMonoHz = d.msMonoHz, subFocusPct = d.subFocusPct, subFocusHz = d.subFocusHz
+                ))
+            }
+        }
+    }
+
+    ProCard("Vocal Ensemble", "ทำเสียงร้องเป็นคอรัสหลายคน — เพี้ยน/หน่วงเล็กน้อยต่อคน กระจายซ้ายขวา (ใช้ย่านเสียงร้อง 200 Hz–5 kHz)", tokens, alpha,
+        action = { RackSwitch(dsp.ensMixPct > 0.5f, tokens) { onUpdateDsp(dsp.copy(ensMixPct = if (dsp.ensMixPct > 0.5f) 0f else 40f)) } }) {
+        DspSliderRow("Mix", dsp.ensMixPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(ensMixPct = it)) }
+        if (dsp.ensMixPct > 0.5f) {
+            DspSliderRow("Voices (จำนวนนักร้อง)", dsp.ensVoices, 2f, 8f, "", tokens) { onUpdateDsp(dsp.copy(ensVoices = it.roundToInt().toFloat())) }
+            DspSliderRow("Pitch Drift", dsp.ensPitchCents, 0f, 40f, " cent", tokens) { onUpdateDsp(dsp.copy(ensPitchCents = it)) }
+            DspSliderRow("Timing Drift", dsp.ensTimeMs, 0f, 40f, " ms", tokens) { onUpdateDsp(dsp.copy(ensTimeMs = it)) }
+            DspSliderRow("Width", dsp.ensWidthPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(ensWidthPct = it)) }
+        }
+    }
+
+    ProCard("Sub Focus", "ซับอิ่มแน่น ไม่แตะเสียงร้อง", tokens, alpha,
+        action = { RackSwitch(dsp.subFocusPct > 0.5f, tokens) { onUpdateDsp(dsp.copy(subFocusPct = if (dsp.subFocusPct > 0.5f) 0f else 50f)) } }) {
+        DspSliderRow("Amount", dsp.subFocusPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(subFocusPct = it)) }
+        if (dsp.subFocusPct > 0.5f) DspSliderRow("Focus Frequency", dsp.subFocusHz, 30f, 140f, " Hz", tokens) { onUpdateDsp(dsp.copy(subFocusHz = it)) }
+        DspSliderRow("Reverb Low-Cut (กันเบสก้อง)", dsp.roomLowCutHz, 60f, 500f, " Hz", tokens) { onUpdateDsp(dsp.copy(roomLowCutHz = it)) }
+    }
+
+    ProCard("Tape / Tube Warmth", "ความอุ่นแบบเทป: saturation + head bump + ตัดแหลมนุ่ม", tokens, alpha,
+        action = { RackSwitch(dsp.tapeMixPct > 0.5f, tokens) { onUpdateDsp(dsp.copy(tapeMixPct = if (dsp.tapeMixPct > 0.5f) 0f else 60f)) } }) {
+        DspSliderRow("Mix", dsp.tapeMixPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(tapeMixPct = it)) }
+        if (dsp.tapeMixPct > 0.5f) {
+            DspSliderRow("Drive", dsp.tapeDrivePct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(tapeDrivePct = it)) }
+            DspSliderRow("Head Bump (เบสนูนแบบเทป)", dsp.tapeBumpDb, 0f, 6f, " dB", tokens) { onUpdateDsp(dsp.copy(tapeBumpDb = it)) }
+            DspLogSliderRow("Tone (ตัดแหลม)", dsp.tapeToneHz, 2000f, 20000f, " Hz", tokens) { onUpdateDsp(dsp.copy(tapeToneHz = it)) }
+        }
+    }
+
+    ProCard("Mid/Side Widener", "ขยายเวทีด้วยสัญญาณ Side เท่านั้น — เสียงร้องกลางไม่ขยับ เบสคงอยู่กลางได้", tokens, alpha,
+        action = { RackSwitch(kotlin.math.abs(dsp.msWidthPct - 100f) > 1f || dsp.msMonoHz >= 20f, tokens) { onUpdateDsp(dsp.copy(msWidthPct = 100f, msMonoHz = 0f)) } }) {
+        DspSliderRow("Width", dsp.msWidthPct, 0f, 200f, "%", tokens) { onUpdateDsp(dsp.copy(msWidthPct = it)) }
+        DspSliderRow("Bass Mono ต่ำกว่า (0 = ปิด)", dsp.msMonoHz, 0f, 300f, " Hz", tokens) { onUpdateDsp(dsp.copy(msMonoHz = if (it < 20f) 0f else it)) }
     }
 }

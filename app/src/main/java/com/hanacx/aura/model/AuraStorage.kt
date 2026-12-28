@@ -182,6 +182,7 @@ object AuraPresetStorage {
         put("lateRefPct", d.lateRefPct.toDouble())
         put("roomBleedPct", d.roomBleedPct.toDouble())
         put("roomLowCutHz", d.roomLowCutHz.toDouble()); put("subFocusPct", d.subFocusPct.toDouble()); put("subFocusHz", d.subFocusHz.toDouble())
+        put("ensMixPct", d.ensMixPct.toDouble()); put("ensVoices", d.ensVoices.toDouble()); put("ensPitchCents", d.ensPitchCents.toDouble()); put("ensTimeMs", d.ensTimeMs.toDouble()); put("ensWidthPct", d.ensWidthPct.toDouble()); put("tapeDrivePct", d.tapeDrivePct.toDouble()); put("tapeToneHz", d.tapeToneHz.toDouble()); put("tapeBumpDb", d.tapeBumpDb.toDouble()); put("tapeMixPct", d.tapeMixPct.toDouble()); put("msWidthPct", d.msWidthPct.toDouble()); put("msMonoHz", d.msMonoHz.toDouble())
         put("crossfeedOn", d.crossfeedOn)
         put("crossfeedLevelDb", d.crossfeedLevelDb.toDouble())
         put("crossfeedFc", d.crossfeedFc.toDouble())
@@ -332,6 +333,17 @@ object AuraPresetStorage {
             roomLowCutHz = o.optDouble("roomLowCutHz", def.roomLowCutHz.toDouble()).toFloat(),
             subFocusPct = o.optDouble("subFocusPct", def.subFocusPct.toDouble()).toFloat(),
             subFocusHz = o.optDouble("subFocusHz", def.subFocusHz.toDouble()).toFloat(),
+            ensMixPct = o.optDouble("ensMixPct", def.ensMixPct.toDouble()).toFloat(),
+            ensVoices = o.optDouble("ensVoices", def.ensVoices.toDouble()).toFloat(),
+            ensPitchCents = o.optDouble("ensPitchCents", def.ensPitchCents.toDouble()).toFloat(),
+            ensTimeMs = o.optDouble("ensTimeMs", def.ensTimeMs.toDouble()).toFloat(),
+            ensWidthPct = o.optDouble("ensWidthPct", def.ensWidthPct.toDouble()).toFloat(),
+            tapeDrivePct = o.optDouble("tapeDrivePct", def.tapeDrivePct.toDouble()).toFloat(),
+            tapeToneHz = o.optDouble("tapeToneHz", def.tapeToneHz.toDouble()).toFloat(),
+            tapeBumpDb = o.optDouble("tapeBumpDb", def.tapeBumpDb.toDouble()).toFloat(),
+            tapeMixPct = o.optDouble("tapeMixPct", def.tapeMixPct.toDouble()).toFloat(),
+            msWidthPct = o.optDouble("msWidthPct", def.msWidthPct.toDouble()).toFloat(),
+            msMonoHz = o.optDouble("msMonoHz", def.msMonoHz.toDouble()).toFloat(),
             crossfeedOn = o.optBoolean("crossfeedOn", def.crossfeedOn),
             crossfeedLevelDb = o.optDouble("crossfeedLevelDb", def.crossfeedLevelDb.toDouble()).toFloat(),
             crossfeedFc = o.optDouble("crossfeedFc", def.crossfeedFc.toDouble()).toFloat(),
