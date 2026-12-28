@@ -57,17 +57,27 @@ private val FALLBACK = listOf(
 )
 
 private fun download(url: String, limit: Int): ByteArray {
-    val c = URL(url).openConnection() as HttpURLConnection
-    c.connectTimeout = 5000; c.readTimeout = 5000
-    c.setRequestProperty("User-Agent", "AuraOS/1.0")
-    try {
-        check(c.responseCode == 200)
-        c.inputStream.use { input ->
-            val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192)
-            while (true) { val n = input.read(buf); if (n < 0) break; out.write(buf, 0, n); check(out.size() <= limit) }
-            return out.toByteArray()
-        }
-    } finally { c.disconnect() }
+    var cur = url
+    for (hop in 0..4) {
+        val c = URL(cur).openConnection() as HttpURLConnection
+        c.connectTimeout = 5000; c.readTimeout = 6000; c.instanceFollowRedirects = false
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AuraOS/1.0")
+        c.setRequestProperty("Accept", "image/*,*/*;q=0.8")
+        try {
+            val code = c.responseCode
+            if (code in 300..399) {   // follow http<->https redirects too (HttpURLConnection refuses those itself)
+                val loc = c.getHeaderField("Location") ?: error("redirect")
+                cur = URL(URL(cur), loc).toString(); continue
+            }
+            check(code == 200)
+            c.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192)
+                while (true) { val n = input.read(buf); if (n < 0) break; out.write(buf, 0, n); check(out.size() <= limit) }
+                return out.toByteArray()
+            }
+        } finally { c.disconnect() }
+    }
+    error("too many redirects")
 }
 
 private suspend fun search(country: String, tag: String, query: String): List<WebStation>? = withContext(Dispatchers.IO) {
@@ -105,32 +115,61 @@ private val searchCache = LruCache<String, List<WebStation>>(24)
 private val logos = LruCache<String, ImageBitmap>(80)
 private val logoMiss = HashSet<String>()
 
-private fun logoCandidates(url: String): List<String> {
-    val u = url.trim()
-    val out = ArrayList<String>()
+/** Every place a station picture may live: its own favicon (https first, protocol-relative fixed), then site icon services for the stream/home host. */
+private fun logoCandidates(url: String, streamUrl: String): List<String> {
+    val out = LinkedHashSet<String>()
+    var u = url.trim().replace(" ", "%20")
+    if (u.startsWith("//")) u = "https:$u"
     if (u.startsWith("http")) { out += u.replaceFirst("http://", "https://"); if (u.startsWith("http://")) out += u }
-    return out
+    val hosts = LinkedHashSet<String>()
+    for (src in listOf(u, streamUrl)) runCatching { URL(src).host }.getOrNull()?.takeIf { it.contains('.') && !it.matches(Regex("[0-9.]+")) }?.let { h ->
+        val parts = h.split('.')
+        val base = if (parts.size >= 3 && parts[parts.size - 2].length <= 3 && parts.last().length == 2) parts.takeLast(3) else parts.takeLast(2)
+        hosts += base.joinToString(".")
+    }
+    for (h in hosts) {
+        out += "https://www.google.com/s2/favicons?domain=$h&sz=128"
+        out += "https://icons.duckduckgo.com/ip3/$h.ico"
+        out += "https://$h/apple-touch-icon.png"
+        out += "https://$h/favicon.ico"
+    }
+    return out.toList()
 }
 
-private fun decodeLogo(b: ByteArray): ImageBitmap? {
+private fun decodeLogo(b: ByteArray, minSide: Int): ImageBitmap? {
     val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(b, 0, b.size, o)
-    if (o.outWidth <= 0) return null
-    o.inSampleSize = maxOf(1, maxOf(o.outWidth, o.outHeight) / 256); o.inJustDecodeBounds = false
-    return BitmapFactory.decodeByteArray(b, 0, b.size, o)?.asImageBitmap()
+    if (o.outWidth > 0) {
+        if (maxOf(o.outWidth, o.outHeight) < minSide) return null
+        o.inSampleSize = maxOf(1, maxOf(o.outWidth, o.outHeight) / 256); o.inJustDecodeBounds = false
+        BitmapFactory.decodeByteArray(b, 0, b.size, o)?.let { return it.asImageBitmap() }
+    }
+    // WebP/AVIF/HEIF/animated formats that BitmapFactory refuses: let the platform ImageDecoder try (API 28+)
+    if (android.os.Build.VERSION.SDK_INT >= 28) runCatching {
+        val src = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(b))
+        val bm = android.graphics.ImageDecoder.decodeBitmap(src) { dec, info, _ ->
+            val m = maxOf(info.size.width, info.size.height)
+            if (m > 256) dec.setTargetSampleSize(maxOf(1, m / 256))
+            dec.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+        if (maxOf(bm.width, bm.height) >= minSide) return bm.asImageBitmap()
+    }
+    return null
 }
 
-/** Station logo (favicon) with https upgrade, shared by the radio list and the Now Playing page. */
+/** Station logo (favicon) with fallbacks, shared by the radio list and the Now Playing page. */
 @Composable
-fun rememberRadioLogo(url: String?): ImageBitmap? {
-    val key = url?.trim().orEmpty()
+fun rememberRadioLogo(url: String?, streamUrl: String = ""): ImageBitmap? {
+    val key = (url?.trim().orEmpty()).ifBlank { streamUrl.trim() }
     val bmp by produceState(logos.get(key.ifBlank { "-" }), key) {
         if (key.isBlank()) { value = null; return@produceState }
         value = logos.get(key) ?: withContext(Dispatchers.IO) {
             if (synchronized(logoMiss) { key in logoMiss }) return@withContext null
             var r: ImageBitmap? = null
-            for (c in logoCandidates(key)) {
-                r = runCatching { decodeLogo(download(c, 800_000)) }.getOrNull()
+            val own = url?.trim().orEmpty()
+            for (c in logoCandidates(own, streamUrl)) {
+                val owned = own.isNotEmpty() && c.contains(own.removePrefix("http://").removePrefix("https://").removePrefix("//"))
+                r = runCatching { decodeLogo(download(c, 1_500_000), if (owned) 1 else 40) }.getOrNull()
                 if (r != null) break
             }
             if (r != null) logos.put(key, r) else synchronized(logoMiss) { logoMiss += key }
@@ -141,11 +180,19 @@ fun rememberRadioLogo(url: String?): ImageBitmap? {
 }
 
 @Composable
-private fun Logo(url: String, tokens: AuraThemeTokens, playing: Boolean) {
-    val b = rememberRadioLogo(url)
+private fun Logo(url: String, name: String, streamUrl: String, tokens: AuraThemeTokens, playing: Boolean) {
+    val b = rememberRadioLogo(url, streamUrl)
     Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(tokens.elevated), contentAlignment = Alignment.Center) {
         if (b != null) Image(b, null, Modifier.fillMaxSize())
-        else Icon(if (playing) Icons.Rounded.GraphicEq else Icons.Rounded.Radio, null, tint = tokens.accent)
+        else {
+            // no picture anywhere: a coloured monogram tile (stable colour per station) instead of a blank icon
+            val ch = name.trim().firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString()
+            val hue = (name.hashCode() and 0x7fffffff) % 360
+            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.hsv(hue.toFloat(), 0.45f, 0.55f)), contentAlignment = Alignment.Center) {
+                if (ch != null) Text(ch, color = androidx.compose.ui.graphics.Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                else Icon(if (playing) Icons.Rounded.GraphicEq else Icons.Rounded.Radio, null, tint = androidx.compose.ui.graphics.Color.White)
+            }
+        }
         if (b != null && playing) Box(Modifier.align(Alignment.BottomEnd).padding(2.dp).size(14.dp).clip(CircleShape).background(tokens.accent), contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.GraphicEq, null, tint = tokens.accentFg, modifier = Modifier.size(10.dp))
         }
@@ -219,7 +266,7 @@ fun RadioScreen(activeUrl: String?, tokens: AuraThemeTokens, alpha: Float, onPla
                         .border(1.dp, if (cur) tokens.accent else tokens.hairline, shape).clickable { onPlay(st) }.padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Logo(st.icon, tokens, cur)
+                    Logo(st.icon, st.name, st.url, tokens, cur)
                     Column(Modifier.weight(1f)) {
                         Text(st.name, color = tokens.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${st.country} • ${st.codec} ${st.bitrate}k • ${st.tags}", color = tokens.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

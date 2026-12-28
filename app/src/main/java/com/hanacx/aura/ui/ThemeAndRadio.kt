@@ -94,8 +94,48 @@ object TrackArt {
 
     fun get(uri: Uri?): ImageBitmap? = uri?.let { art[it.toString()] }
 
+    // ---- list thumbnails: small, disk-cached, loaded by a few workers so the library scrolls without waiting on big FLAC/DSF files
+    private val thumbs = mutableStateMapOf<String, ImageBitmap>()
+    private val thumbMiss = HashSet<String>()
+    private val gate = kotlinx.coroutines.sync.Semaphore(3)
+
+    fun thumb(uri: Uri?): ImageBitmap? = uri?.let { thumbs[it.toString()] ?: art[it.toString()] }
+
+    suspend fun ensureThumb(ctx: Context, uri: Uri) {
+        val key = uri.toString()
+        if (thumbs.containsKey(key) || art.containsKey(key) || synchronized(thumbMiss) { key in thumbMiss }) return
+        val dir = java.io.File(ctx.cacheDir, "cover_thumbs").apply { mkdirs() }
+        val name = Integer.toHexString(key.hashCode()) + "_" + key.length
+        val jpg = java.io.File(dir, "$name.jpg"); val none = java.io.File(dir, "$name.none")
+        val bmp: ImageBitmap? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (none.exists()) return@withContext null
+            if (jpg.exists()) BitmapFactory.decodeFile(jpg.path)?.let { return@withContext it.asImageBitmap() }
+            gate.acquire()
+            try {
+                val b = runCatching {
+                    val r = android.media.MediaMetadataRetriever()
+                    try { r.setDataSource(ctx, uri); r.embeddedPicture } finally { runCatching { r.release() } }
+                }.getOrNull() ?: com.hanacx.aura.audio.EmbeddedTags.read(ctx, uri)?.cover
+                if (b == null) { runCatching { none.createNewFile() }; return@withContext null }
+                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(b, 0, b.size, o)
+                var sample = 1
+                while (o.outWidth / (sample * 2) >= 200 && o.outHeight / (sample * 2) >= 200) sample *= 2
+                val bm = BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                if (bm == null) { runCatching { none.createNewFile() }; return@withContext null }
+                runCatching { java.io.FileOutputStream(jpg).use { bm.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) } }
+                bm.asImageBitmap()
+            } finally { gate.release() }
+        }
+        if (bmp != null) {
+            if (thumbs.size > 400) thumbs.keys.take(100).forEach { thumbs.remove(it) }
+            thumbs[key] = bmp
+        } else synchronized(thumbMiss) { thumbMiss += key }
+    }
+
     suspend fun ensure(ctx: Context, uri: Uri) {
         val key = uri.toString()
+        if (art.containsKey(key)) return
         synchronized(tried) { if (!tried.add(key)) return }
         val bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
@@ -111,7 +151,7 @@ object TrackArt {
                 BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
             }.getOrNull()
         }
-        if (bmp != null) art[key] = bmp
+        if (bmp != null) art[key] = bmp else synchronized(tried) { /* keep as tried: no embedded art */ }
     }
 }
 
@@ -129,10 +169,10 @@ fun AuraCover(modifier: Modifier) {
 @Composable
 fun TrackThumb(uri: Uri, size: androidx.compose.ui.unit.Dp, tokens: AuraThemeTokens) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    androidx.compose.runtime.LaunchedEffect(uri) { TrackArt.ensure(ctx, uri) }
+    androidx.compose.runtime.LaunchedEffect(uri) { TrackArt.ensureThumb(ctx, uri) }
     val shape = RoundedCornerShape(8.dp)
     Box(Modifier.size(size).clip(shape).background(tokens.elevated).border(1.dp, tokens.hairline, shape), contentAlignment = Alignment.Center) {
-        val b = TrackArt.get(uri)
+        val b = TrackArt.thumb(uri)
         if (b != null) Image(b, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else androidx.compose.material3.Icon(Icons.Rounded.Album, null, tint = tokens.textMuted, modifier = Modifier.size(size * 0.55f))
     }
