@@ -1225,7 +1225,8 @@ impl HanacxEngine {
                 let ov = 20.0 * (self.glue_env + 1e-9).log10() - glue_th;
                 let gr = if ov < -3.0 { 0.0 } else if ov > 3.0 { ov } else { (ov + 3.0).powi(2) / 12.0 } * (1.0 - 1.0 / glue_rat);
                 self.glue_gr = gr;
-                let gd = (1.0 + (10.0_f64.powf(-gr / 20.0) - 1.0) * glue_mix) * glue_mk;
+                // makeup follows the mix: at 0% mix the glue stage must be transparent, not a plain +dB boost into the limiter
+                let gd = (1.0 + (10.0_f64.powf(-gr / 20.0) - 1.0) * glue_mix) * (1.0 + (glue_mk - 1.0) * glue_mix);
                 l *= gd; r *= gd;
             }
 

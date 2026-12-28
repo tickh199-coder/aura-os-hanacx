@@ -453,6 +453,7 @@ public:
         if (d.takeClearedFlag() && static_cast<uint32_t>(deck) == active_deck_.load(std::memory_order_relaxed)) {
             ramp_in_pos_ = 0;
             ramp_in_len_ = std::max<uint32_t>(32, hw / 125);   // ~8 ms
+            if (static_cast<uint32_t>(deck) == active_deck_.load(std::memory_order_relaxed)) underrun_frames_.store(0, std::memory_order_relaxed);   // count per track/station
         }
     }
 
