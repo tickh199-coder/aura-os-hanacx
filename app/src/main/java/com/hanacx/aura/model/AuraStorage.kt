@@ -181,6 +181,7 @@ object AuraPresetStorage {
         put("earlyRefPct", d.earlyRefPct.toDouble())
         put("lateRefPct", d.lateRefPct.toDouble())
         put("roomBleedPct", d.roomBleedPct.toDouble())
+        put("roomLowCutHz", d.roomLowCutHz.toDouble()); put("subFocusPct", d.subFocusPct.toDouble()); put("subFocusHz", d.subFocusHz.toDouble())
         put("crossfeedOn", d.crossfeedOn)
         put("crossfeedLevelDb", d.crossfeedLevelDb.toDouble())
         put("crossfeedFc", d.crossfeedFc.toDouble())
@@ -328,6 +329,9 @@ object AuraPresetStorage {
             earlyRefPct = o.optDouble("earlyRefPct", def.earlyRefPct.toDouble()).toFloat(),
             lateRefPct = o.optDouble("lateRefPct", def.lateRefPct.toDouble()).toFloat(),
             roomBleedPct = o.optDouble("roomBleedPct", def.roomBleedPct.toDouble()).toFloat(),
+            roomLowCutHz = o.optDouble("roomLowCutHz", def.roomLowCutHz.toDouble()).toFloat(),
+            subFocusPct = o.optDouble("subFocusPct", def.subFocusPct.toDouble()).toFloat(),
+            subFocusHz = o.optDouble("subFocusHz", def.subFocusHz.toDouble()).toFloat(),
             crossfeedOn = o.optBoolean("crossfeedOn", def.crossfeedOn),
             crossfeedLevelDb = o.optDouble("crossfeedLevelDb", def.crossfeedLevelDb.toDouble()).toFloat(),
             crossfeedFc = o.optDouble("crossfeedFc", def.crossfeedFc.toDouble()).toFloat(),

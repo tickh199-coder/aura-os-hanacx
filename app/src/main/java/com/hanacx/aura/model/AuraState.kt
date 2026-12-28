@@ -266,6 +266,11 @@ data class DspConfig(
     val earlyRefPct: Float = 20f,
     val lateRefPct: Float = 15f,
     val roomBleedPct: Float = 0f,
+    /** High-pass on what feeds the reverb (Hz): higher = bass stays dry, no boomy room. 130 = original behaviour. */
+    val roomLowCutHz: Float = 130f,
+    /** Sub Focus: soft-saturated, tight sub weight below subFocusHz; the vocal band is untouched. */
+    val subFocusPct: Float = 0f,
+    val subFocusHz: Float = 70f,
     val crossfeedOn: Boolean = false,
     val crossfeedLevelDb: Float = 4.5f,
     val crossfeedFc: Float = 700f,
@@ -316,7 +321,7 @@ data class DspConfig(
     )
 ) {
     fun toNativeVector(): FloatArray {
-        val out = FloatArray(62 + 32 * 5 + 4 * 8 + 4 * 3 + 7 + 17) // 290 floats exact
+        val out = FloatArray(62 + 32 * 5 + 4 * 8 + 4 * 3 + 7 + 17 + 3) // 293 floats exact
         var k = 0
         fun put(v: Float) { out[k++] = v }
         fun putB(b: Boolean) { out[k++] = if (b) 1f else 0f }
@@ -363,6 +368,7 @@ data class DspConfig(
         for (b in 0 until 3) put(kb[b].holdMs)
         for (b in 0 until 3) put(kb[b].relMs)
         put(captureLatencyMode.toFloat())
+        put(roomLowCutHz); put(subFocusPct); put(subFocusHz)
         return out
     }
 }
@@ -387,6 +393,9 @@ object AuraPresets {
             DspConfig(bassDb = 1.8f, bassFreq = 65f, mudCutDb = 2.4f, clarityDb = 3.2f, deEsserDepthDb = 5f, airPct = 24f, gluePct = 26f, widthPct = 124f, crossfeedOn = true)),
         AuraPreset("Bass Precision", "genre", "SUB EXCITER + LR4", "ซับเบสแน่นกระชับ ไม่บวมทับเสียงร้อง",
             DspConfig(bassDb = 3f, bassFreq = 62f, mudCutDb = 3f, clarityDb = 2.2f, bassEnhancePct = 38f, exciterPct = 44f, exciterFreq = 85f, mbPct = 28f, limAdaptive = true, crossfeedOn = true)),
+        AuraPreset("Full Bass · Clean Vocal", "genre", "SUB FOCUS + DRY BASS", "ซับอิ่มแน่นขึ้น เบสไม่เข้ารีเวิร์บ เสียงร้องระดับเดิม",
+            DspConfig(bassDb = 1.5f, bassFreq = 62f, mudCutDb = 2f, clarityDb = 2f, subFocusPct = 60f, subFocusHz = 65f, roomLowCutHz = 320f, roomMixPct = 14f,
+                mbPct = 20f, mbLowDb = 2f, limAdaptive = true, crossfeedOn = true)),
         AuraPreset("Warm Analog", "genre", "TUBE HARMONICS · GLUE", "ความอุ่นแบบปรีหลอดและเทปอนาล็อก",
             DspConfig(bassDb = 2.5f, bassFreq = 90f, trebleDb = -1f, mudCutDb = 1.4f, exciterPct = 28f, exciterWarmthPct = 65f, gluePct = 30f, roomMixPct = 16f, crossfeedOn = true)),
         AuraPreset("EDM & Dark Trap", "genre", "808 SUB IMPACT · CLUB", "แรงปะทะซับ 808 เต็มพิกัด แหลมใส ไม่ยวบ",

@@ -66,6 +66,7 @@ private fun config(o: JSONObject): DspConfig {
         limAdaptive = b("limAdaptive", d.limAdaptive),
         limClipPct = f("limClipPct", d.limClipPct),
         roomBleedPct = f("roomBleedPct", d.roomBleedPct),
+        roomLowCutHz = f("roomLowCutHz", d.roomLowCutHz), subFocusPct = f("subFocusPct", d.subFocusPct), subFocusHz = f("subFocusHz", d.subFocusHz),
         vbassPct = f("vbassPct", d.vbassPct),
         vbassFreq = f("vbassFreq", d.vbassFreq),
         vbassWarmthPct = f("vbassWarmthPct", d.vbassWarmthPct),

@@ -128,6 +128,9 @@ pub struct HanacxDspParams {
     pub kick_atk_ms: [f32; 3],
     pub kick_hold_ms: [f32; 3],
     pub kick_rel_ms: [f32; 3],
+    pub room_lowcut_hz: f32,
+    pub sub_focus_pct: f32,
+    pub sub_focus_hz: f32,
 }
 
 impl Default for HanacxDspParams {
@@ -170,6 +173,7 @@ impl Default for HanacxDspParams {
         p.kick_sens = 55.0; p.kick_pass_ms = 6.0; p.kick_x1 = 150.0; p.kick_x2 = 2500.0;
         p.kick_depth_db = [-9.0, -3.0, 0.0]; p.kick_atk_ms = [1.5, 2.0, 2.0];
         p.kick_hold_ms = [40.0, 30.0, 20.0]; p.kick_rel_ms = [160.0, 110.0, 80.0];
+        p.room_lowcut_hz = 130.0; p.sub_focus_hz = 70.0;
         p.loud_target_lufs = -14.0;
         p.loud_max_boost_db = 9.0;
         p.peq_count = 10;
@@ -335,6 +339,7 @@ struct HallFdn {
     pre_r: Vec<f64>,
     pre_pos: usize,
     hp: Biquad64,
+    hp_fc: f64,
 }
 
 impl HallFdn {
@@ -350,7 +355,7 @@ impl HallFdn {
         Self {
             ap_l: [Allpass::new(apl(0.0032)), Allpass::new(apl(0.0047))],
             ap_r: [Allpass::new(apl(0.0036)), Allpass::new(apl(0.0053))],
-            lines, pos: [0; 8], lens, damp_lp: [0.0; 8], pre_l: vec![0.0; pre_len], pre_r: vec![0.0; pre_len], pre_pos: 0, hp }
+            lines, pos: [0; 8], lens, damp_lp: [0.0; 8], pre_l: vec![0.0; pre_len], pre_r: vec![0.0; pre_len], pre_pos: 0, hp, hp_fc: 130.0 }
     }
 
     #[inline(always)]
@@ -358,6 +363,9 @@ impl HallFdn {
         let mix = (p.room_mix_pct as f64 / 100.0).clamp(0.0, 1.0);
         if mix < 0.005 { return (l, r); }
 
+        // user low-cut on what feeds the reverb: keeps bass/sub dry (no boom) while vocals and highs still get the room
+        let want_fc = (p.room_lowcut_hz as f64).clamp(40.0, 500.0);
+        if (want_fc - self.hp_fc).abs() > 0.5 { self.hp.set(4, want_fc, 0.0, SQRT_2 * 0.5, fs); self.hp_fc = want_fc; }
         let (hl, hr) = self.hp.process(l, r);
         let pn = self.pre_l.len();
         let pre_delay = (((0.004 + 0.016 * (p.stage_pct as f64 / 100.0)) * (p.room_size_pct as f64 / 100.0).clamp(0.65, 1.5)) * fs).round() as usize;
@@ -550,6 +558,7 @@ pub struct HanacxEngine {
     guard_hpf: [Biquad64; 2],
     ex_lp: [f64; 4], ex_hp: [f64; 2],
     vb_lp: [f64; 4], vb_env: [f64; 2], vb_hp: [f64; 4], vb_out_lp: [f64; 4],
+    sf_lp: [f64; 4],
     air_hp: [f64; 2], air_u: [f64; 2], air_f: [f64; 2],
     glue_sc_hp: [f64; 2], glue_env: f64, glue_gr: f64,
     haas_l: Vec<f64>, haas_r: Vec<f64>, haas_pos: usize,
@@ -611,6 +620,7 @@ impl HanacxEngine {
             guard_hpf: [Biquad64::default(); 2],
             ex_lp: [0.0; 4], ex_hp: [0.0; 2],
             vb_lp: [0.0; 4], vb_env: [0.0; 2], vb_hp: [0.0; 4], vb_out_lp: [0.0; 4],
+            sf_lp: [0.0; 4],
             air_hp: [0.0; 2], air_u: [0.0; 2], air_f: [0.0; 2],
             glue_sc_hp: [0.0; 2], glue_env: 0.0, glue_gr: 0.0,
             haas_l: vec![0.0; haas_len], haas_r: vec![0.0; haas_len], haas_pos: 0,
@@ -965,6 +975,13 @@ impl HanacxEngine {
         let vb_bi = (p.vbass_warmth_pct as f64 / 100.0) * 0.9;
         let vb_bt = vb_bi.tanh();
 
+        // Sub Focus: the band below sub_focus_hz is soft-saturated (tanh = dense, tight, adds harmonics the ear reads as weight)
+        // and added back; only that band changes, so vocal level is untouched. Max about +6 dB of sub weight.
+        let sf_amt = (p.sub_focus_pct as f64 / 100.0).clamp(0.0, 1.0);
+        let sf_a = 1.0 - (-2.0 * PI * (p.sub_focus_hz as f64).clamp(30.0, 140.0) / fs).exp();
+        let sf_g = sf_amt * 1.0;
+        let sf_drive = 1.6 + 1.4 * sf_amt;
+
         let air_g = (p.air_pct as f64 / 100.0) * 1.8;
         let air_a = 1.0 - (-2.0 * PI * 5000.0 / fs).exp();
 
@@ -1196,6 +1213,17 @@ impl HanacxEngine {
                     self.vb_out_lp[o] += vb_l * (h2 - self.vb_out_lp[o]);
                     self.vb_out_lp[o + 1] += vb_l * (self.vb_out_lp[o] - self.vb_out_lp[o + 1]);
                     if ch == 0 { l += self.vb_out_lp[1] * vb_g; } else { r += self.vb_out_lp[3] * vb_g; }
+                }
+            }
+            if sf_g > 0.0 {
+                for ch in 0..2 {
+                    let v = if ch == 0 { l } else { r };
+                    let o = ch * 2;
+                    self.sf_lp[o] += sf_a * (v - self.sf_lp[o]);
+                    self.sf_lp[o + 1] += sf_a * (self.sf_lp[o] - self.sf_lp[o + 1]);
+                    let low = self.sf_lp[o + 1];
+                    let dense = (low * sf_drive).tanh() / sf_drive;
+                    if ch == 0 { l += dense * sf_g; } else { r += dense * sf_g; }
                 }
             }
             if air_g > 0.0 {
@@ -1724,8 +1752,51 @@ mod tests {
     }
 
     #[test]
+    fn sub_focus_adds_sub_weight_without_touching_vocal_band() {
+        fn level(freq: f64, focus: f32) -> f64 {
+            let mut eng = HanacxEngine::new(FS as u32);
+            let mut p = HanacxDspParams::default();
+            p.auto_preamp_on = 0; p.loudness_match_on = 0; p.limiter_on = 0; p.sub_focus_pct = focus;
+            eng.update_params(&p);
+            let mut tel = [0.0f32; TELEMETRY_LEN];
+            let mut acc = 0.0; let mut cnt = 0.0;
+            for blk in 0..20 {
+                let mut buf = vec![0.0f32; 2 * 4800];
+                for n in 0..4800 { let v = ((2.0 * PI * freq * (blk * 4800 + n) as f64 / FS).sin() * 0.2) as f32; buf[2 * n] = v; buf[2 * n + 1] = v; }
+                eng.process_block(&mut buf, 4800, &mut tel);
+                if blk >= 10 { for n in 0..4800 { acc += (buf[2 * n] as f64).powi(2); cnt += 1.0; } }
+            }
+            10.0 * (acc / cnt + 1e-12).log10()
+        }
+        let sub_gain = level(50.0, 100.0) - level(50.0, 0.0);
+        let vocal_gain = level(1000.0, 100.0) - level(1000.0, 0.0);
+        assert!(sub_gain > 2.0, "sub weight should rise, got {sub_gain} dB");
+        assert!(vocal_gain.abs() < 0.3, "vocal band must stay put, got {vocal_gain} dB");
+    }
+
+    #[test]
+    fn reverb_lowcut_keeps_bass_out_of_the_room() {
+        fn wet_bass(cut: f32) -> f64 {
+            let mut h = HallFdn::new(FS);
+            let mut p = HanacxDspParams::default();
+            p.room_mix_pct = 50.0; p.early_ref_pct = 60.0; p.late_ref_pct = 80.0; p.room_lowcut_hz = cut;
+            let mut e = 0.0;
+            for i in 0..(FS as usize * 3) {
+                let x = (2.0 * PI * 60.0 * i as f64 / FS).sin() * 0.3;
+                let (l, r) = h.process(x, x, &p, FS);
+                let dn = p.depth_pct as f64 / 100.0;
+                let eg = 0.5 * 0.6 * 1.5 * (0.85 + dn * 0.3); let lg = 0.5 * 0.8 * 2.4 * (0.80 + dn * 0.5);
+                let dry_c = 1.0 / (1.0 + eg * eg + lg * lg).sqrt();
+                if i > FS as usize { e += (l - x * dry_c).powi(2) + (r - x * dry_c).powi(2); }
+            }
+            e
+        }
+        assert!(wet_bass(450.0) < wet_bass(130.0) * 0.5, "higher low-cut must put less bass into the reverb");
+    }
+
+    #[test]
     fn params_layout_matches_cpp_header() {
-        assert_eq!(std::mem::size_of::<HanacxDspParams>(), 1156);
+        assert_eq!(std::mem::size_of::<HanacxDspParams>(), 1168);
     }
 
     #[test]

@@ -1067,6 +1067,8 @@ private fun DynamicsFullRackSection(
         DspSliderRow("Bass Enhance Shelf", dsp.bassEnhancePct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(bassEnhancePct = it)) }
         DspSliderRow("Harmonic Exciter", dsp.exciterPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(exciterPct = it)) }
         DspSliderRow("Exciter Freq", dsp.exciterFreq, 60f, 220f, " Hz", tokens) { onUpdateDsp(dsp.copy(exciterFreq = it)) }
+        DspSliderRow("Sub Focus (ซับอิ่มแน่น ไม่แตะเสียงร้อง)", dsp.subFocusPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(subFocusPct = it)) }
+        if (dsp.subFocusPct > 0.5f) DspSliderRow("Sub Focus Frequency", dsp.subFocusHz, 30f, 140f, " Hz", tokens) { onUpdateDsp(dsp.copy(subFocusHz = it)) }
         DspSliderRow("Virtual Bass (Harmonics)", dsp.vbassPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(vbassPct = it)) }
         DspSliderRow("Virtual Bass Freq", dsp.vbassFreq, 50f, 140f, " Hz", tokens) { onUpdateDsp(dsp.copy(vbassFreq = it)) }
         DspSliderRow("ADAA Air Exciter (>5 kHz)", dsp.airPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(airPct = it)) }
@@ -1111,6 +1113,7 @@ private fun SpatialFullRackSection(
         DspSliderRow("Early / Late Reflections (${dsp.earlyRefPct.roundToInt()}%)", dsp.lateRefPct, 0f, 100f, "% Late", tokens) { onUpdateDsp(dsp.copy(lateRefPct = it)) }
         DspSliderRow("Early Reflections", dsp.earlyRefPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(earlyRefPct = it)) }
         DspSliderRow("Room Stereo Bleed", dsp.roomBleedPct, 0f, 60f, "%", tokens) { onUpdateDsp(dsp.copy(roomBleedPct = it)) }
+        DspSliderRow("Reverb Low-Cut (กันเบสก้อง)", dsp.roomLowCutHz, 60f, 500f, " Hz", tokens) { onUpdateDsp(dsp.copy(roomLowCutHz = it)) }
     }
 
     CrossfeedCard(dsp, tokens, alpha, onUpdateDsp)
