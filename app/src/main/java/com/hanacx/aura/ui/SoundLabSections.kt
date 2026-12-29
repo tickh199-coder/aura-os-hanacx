@@ -103,7 +103,7 @@ fun SoundLabScreen(
                     .border(1.dp, warn.copy(alpha = 0.6f), RoundedCornerShape(12.dp)).padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("⛔", fontSize = 18.sp)
+                Icon(Icons.Rounded.Warning, null, tint = warn, modifier = Modifier.size(22.dp))
                 Column(Modifier.weight(1f)) {
                     Text(lockReason ?: "DSP เกิดข้อผิดพลาด ถูกข้ามอัตโนมัติเพื่อความปลอดภัย", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     if (lockReason != null) Text("การ์ดด้านล่างถูกหรี่และล็อกไว้ ปลดล็อกได้ด้วยปุ่มขวา", color = tokens.textMuted, fontSize = 10.sp)
@@ -274,6 +274,7 @@ fun SoundLabScreen(
                         LabMode.DYNAMICS -> {
                             BassCommandCard(dsp, telemetry, spectrum64, tokens, alpha, onUpdateDsp)
                           Box {
+                           Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             DynamicsFullRackSection(
                                 dsp = dsp,
                                 telemetry = telemetry,
@@ -283,6 +284,7 @@ fun SoundLabScreen(
                                 alpha = alpha,
                                 onUpdateDsp = onUpdateDsp
                             )
+                           }
                             if (PeqLook.dynLocked) Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { } })
                           }
                         }
@@ -893,7 +895,7 @@ private fun ToneAnd32PeqSection(
                                 }
                             },
                         contentAlignment = Alignment.Center
-                    ) { Text("✕", color = Color(0xFFF87171), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    ) { Icon(Icons.Rounded.Close, null, tint = Color(0xFFF87171), modifier = Modifier.size(14.dp)) }
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Slider(
@@ -999,15 +1001,19 @@ private fun BassCommandCard(dsp: DspConfig, telemetry: EngineTelemetry, spectrum
     }
     ProCard("Bass Command", "คุมเบสและไดนามิกในที่เดียว — มิเตอร์ซับสด · งบเบสปลอดภัย · ปรับแรงด้วยแถบเดียว", tokens, alpha,
         action = {
-            Box(
-                Modifier.clip(RoundedCornerShape(99.dp))
+            Row(
+                Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(99.dp))
                     .background(if (locked) Color(0xFFF59E0B) else tokens.elevated)
                     .border(1.dp, if (locked) Color(0xFFF59E0B) else tokens.hairline, RoundedCornerShape(99.dp))
                     .clickable { PeqLook.dynLocked = !PeqLook.dynLocked; PeqLook.save(ctx) }
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-            ) { Text(if (locked) "🔒 ล็อกค่า" else "🔓 ปลดล็อก", color = if (locked) Color.Black else tokens.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, null, tint = if (locked) Color.Black else tokens.textSecondary, modifier = Modifier.size(16.dp))
+                Text(if (locked) "ล็อก" else "ปลดล็อก", color = if (locked) Color.Black else tokens.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
         }) {
-        if (locked) Text("ล็อกอยู่ — สไลเดอร์และปุ่มในหน้านี้ถูกกันไม่ให้เผลอแตะ กด 🔒 เพื่อปลดล็อก", color = Color(0xFFF59E0B), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        if (locked) Text("ล็อกอยู่ — สไลเดอร์และปุ่มในหน้านี้ถูกกันไม่ให้เผลอแตะ กดปุ่มกุญแจเพื่อปลดล็อก", color = Color(0xFFF59E0B), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         listOf("SUB < 60 Hz" to sub, "BASS 60–250 Hz" to bass).forEach { (lbl, v) ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(lbl, color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp, modifier = Modifier.width(96.dp))
@@ -1400,9 +1406,9 @@ fun ProCard(
     LaunchedEffect(Unit) { if (first) enter.animateTo(1f, androidx.compose.animation.core.spring(0.86f, 240f)) }
     Box(Modifier.graphicsLayer { this.alpha = enter.value; translationY = (1f - enter.value) * 14.dp.toPx() }) {
         AuraGlassCard(tokens = tokens, alpha = alpha, paddingValues = PaddingValues(15.dp)) {
-            Box(Modifier.fillMaxWidth()) {
-                Box(Modifier.padding(end = if (action != null) 92.dp else 0.dp)) { AuraSectionTitle(title, subtitle, tokens) }
-                if (action != null) Box(Modifier.align(Alignment.TopEnd)) { action() }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Box(Modifier.weight(1f)) { AuraSectionTitle(title, subtitle, tokens) }
+                if (action != null) { Spacer(Modifier.width(10.dp)); action() }
             }
             content()
         }
