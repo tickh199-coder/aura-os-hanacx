@@ -73,6 +73,13 @@ fun SoundLabScreen(
     onAbHoldChange: (Boolean) -> Unit
 ) {
     var presetCategory by remember { mutableStateOf("all") }
+    // Why the lab cannot change the sound right now (null = it can). Hi-Res Direct and Bypass skip every DSP stage.
+    val directOn by com.hanacx.aura.audio.HiResDirect.enabled
+    val lockReason: String? = when {
+        directOn -> "Hi-Res Direct เปิดอยู่ — ข้าม DSP ทุกตัว (EQ, Plugin Rack, รีเวิร์บ ฯลฯ) จึงปรับเสียงไม่ได้"
+        dsp.bypass -> "DSP ถูกบายพาสอยู่ — ค่าที่ตั้งไว้ไม่มีผลกับเสียง"
+        else -> null
+    }
     var selectedDynBand by remember { mutableIntStateOf(0) }
     // True response of the chain the engine actually runs (see PeqMath): smooth, log-spaced, independent of audio state.
     val liveCurve = remember(dsp, routeInfo.sampleRateHz) { PeqMath.response(dsp, 192, routeInfo.sampleRateHz.toDouble()) }
@@ -87,6 +94,24 @@ fun SoundLabScreen(
                 dsp = dsp, routeInfo = routeInfo, telemetry = telemetry, isPlaying = isPlaying,
                 captureActive = captureActive, tokens = tokens, alpha = alpha
             )
+        }
+
+        if (lockReason != null || telemetry.faultBypass) item {
+            val warn = Color(0xFFF59E0B)
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(warn.copy(alpha = 0.14f))
+                    .border(1.dp, warn.copy(alpha = 0.6f), RoundedCornerShape(12.dp)).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("⛔", fontSize = 18.sp)
+                Column(Modifier.weight(1f)) {
+                    Text(lockReason ?: "DSP เกิดข้อผิดพลาด ถูกข้ามอัตโนมัติเพื่อความปลอดภัย", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    if (lockReason != null) Text("การ์ดด้านล่างถูกหรี่และล็อกไว้ ปลดล็อกได้ด้วยปุ่มขวา", color = tokens.textMuted, fontSize = 10.sp)
+                }
+                if (lockReason != null) SmallActionPill(if (directOn) "ปิด Direct" else "เปิด DSP", warn, Color.Black, Modifier) {
+                    if (directOn) com.hanacx.aura.audio.HiResDirect.setEnabled(false) else onUpdateDsp(dsp.copy(bypass = false))
+                }
+            }
         }
 
         // 2. Pro Telemetry & Hold-to-Listen A/B Bar
@@ -119,11 +144,13 @@ fun SoundLabScreen(
 
         // 4. Active Workspace Content
         item {
+          Box {
             AnimatedContent(
                 targetState = labMode,
                 transitionSpec = {
                     (fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 20 }) togetherWith fadeOut(tween(150))
                 },
+                modifier = Modifier.graphicsLayer { this.alpha = if (lockReason != null) 0.38f else 1f },
                 label = "labModeContent"
             ) { mode ->
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -284,6 +311,8 @@ fun SoundLabScreen(
                     }
                 }
             }
+            if (lockReason != null) Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { } })
+          }
         }
     }
 }
@@ -2050,7 +2079,7 @@ private fun PluginRackSection(dsp: DspConfig, tokens: AuraThemeTokens, alpha: Fl
     ProCard("Plugin Rack", "โมดูลเสียงเปิด/ปิดได้ ปรับละเอียดได้ — Vocal Ensemble · Sub Focus · Tape · Mid/Side", tokens, alpha) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SmallActionPill("Choir Stage", tokens.accent, tokens.accentFg, Modifier.weight(1f)) {
-                onUpdateDsp(dsp.copy(ensMixPct = 45f, ensVoices = 8f, ensPitchCents = 16f, ensTimeMs = 28f, ensWidthPct = 85f, roomMixPct = maxOf(dsp.roomMixPct, 18f), roomLowCutHz = maxOf(dsp.roomLowCutHz, 300f)))
+                onUpdateDsp(dsp.copy(ensMixPct = 45f, ensVoices = 8f, ensPitchCents = 16f, ensTimeMs = 28f, ensWidthPct = 85f, ensTimbrePct = 70f, roomMixPct = maxOf(dsp.roomMixPct, 18f), roomLowCutHz = maxOf(dsp.roomLowCutHz, 300f)))
             }
             SmallActionPill("Full Bass", tokens.elevated, tokens.textPrimary, Modifier.weight(1f)) {
                 onUpdateDsp(dsp.copy(subFocusPct = 60f, subFocusHz = 65f, roomLowCutHz = maxOf(dsp.roomLowCutHz, 320f), msMonoHz = 120f))
@@ -2058,12 +2087,15 @@ private fun PluginRackSection(dsp: DspConfig, tokens: AuraThemeTokens, alpha: Fl
             SmallActionPill("Vintage Tape", tokens.elevated, tokens.textPrimary, Modifier.weight(1f)) {
                 onUpdateDsp(dsp.copy(tapeMixPct = 70f, tapeDrivePct = 40f, tapeBumpDb = 2f, tapeToneHz = 11000f))
             }
+            SmallActionPill("Wide Stage", tokens.elevated, tokens.textPrimary, Modifier.weight(1f)) {
+                onUpdateDsp(dsp.copy(msWidthPct = 135f, msEnhancePct = 45f, msMonoHz = 120f))
+            }
             SmallActionPill("Reset", tokens.elevated, tokens.textSecondary, Modifier.weight(0.7f)) {
                 val d = DspConfig()
                 onUpdateDsp(dsp.copy(
                     ensMixPct = d.ensMixPct, ensVoices = d.ensVoices, ensPitchCents = d.ensPitchCents, ensTimeMs = d.ensTimeMs, ensWidthPct = d.ensWidthPct,
                     tapeDrivePct = d.tapeDrivePct, tapeToneHz = d.tapeToneHz, tapeBumpDb = d.tapeBumpDb, tapeMixPct = d.tapeMixPct,
-                    msWidthPct = d.msWidthPct, msMonoHz = d.msMonoHz, subFocusPct = d.subFocusPct, subFocusHz = d.subFocusHz
+                    msWidthPct = d.msWidthPct, msMonoHz = d.msMonoHz, ensTimbrePct = d.ensTimbrePct, tapeWarmPct = d.tapeWarmPct, msEnhancePct = d.msEnhancePct, subFocusPct = d.subFocusPct, subFocusHz = d.subFocusHz
                 ))
             }
         }
@@ -2077,6 +2109,7 @@ private fun PluginRackSection(dsp: DspConfig, tokens: AuraThemeTokens, alpha: Fl
             DspSliderRow("Pitch Drift", dsp.ensPitchCents, 0f, 40f, " cent", tokens) { onUpdateDsp(dsp.copy(ensPitchCents = it)) }
             DspSliderRow("Timing Drift", dsp.ensTimeMs, 0f, 40f, " ms", tokens) { onUpdateDsp(dsp.copy(ensTimeMs = it)) }
             DspSliderRow("Width", dsp.ensWidthPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(ensWidthPct = it)) }
+            DspSliderRow("Voice Character (ความต่างของเสียงแต่ละคน)", dsp.ensTimbrePct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(ensTimbrePct = it)) }
         }
     }
 
@@ -2093,13 +2126,15 @@ private fun PluginRackSection(dsp: DspConfig, tokens: AuraThemeTokens, alpha: Fl
         if (dsp.tapeMixPct > 0.5f) {
             DspSliderRow("Drive", dsp.tapeDrivePct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(tapeDrivePct = it)) }
             DspSliderRow("Head Bump (เบสนูนแบบเทป)", dsp.tapeBumpDb, 0f, 6f, " dB", tokens) { onUpdateDsp(dsp.copy(tapeBumpDb = it)) }
+            DspSliderRow("Warmth (ฮาร์มอนิกคู่ แบบหลอด/เทป)", dsp.tapeWarmPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(tapeWarmPct = it)) }
             DspLogSliderRow("Tone (ตัดแหลม)", dsp.tapeToneHz, 2000f, 20000f, " Hz", tokens) { onUpdateDsp(dsp.copy(tapeToneHz = it)) }
         }
     }
 
     ProCard("Mid/Side Widener", "ขยายเวทีด้วยสัญญาณ Side เท่านั้น — เสียงร้องกลางไม่ขยับ เบสคงอยู่กลางได้", tokens, alpha,
-        action = { RackSwitch(kotlin.math.abs(dsp.msWidthPct - 100f) > 1f || dsp.msMonoHz >= 20f, tokens) { onUpdateDsp(dsp.copy(msWidthPct = 100f, msMonoHz = 0f)) } }) {
+        action = { RackSwitch(kotlin.math.abs(dsp.msWidthPct - 100f) > 1f || dsp.msMonoHz >= 20f || dsp.msEnhancePct > 0.5f, tokens) { onUpdateDsp(dsp.copy(msWidthPct = 100f, msMonoHz = 0f, msEnhancePct = 0f)) } }) {
         DspSliderRow("Width", dsp.msWidthPct, 0f, 200f, "%", tokens) { onUpdateDsp(dsp.copy(msWidthPct = it)) }
+        DspSliderRow("Enhance (สร้างความกว้างให้เพลงโมโน/แคบ)", dsp.msEnhancePct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(msEnhancePct = it)) }
         DspSliderRow("Bass Mono ต่ำกว่า (0 = ปิด)", dsp.msMonoHz, 0f, 300f, " Hz", tokens) { onUpdateDsp(dsp.copy(msMonoHz = if (it < 20f) 0f else it)) }
     }
 }

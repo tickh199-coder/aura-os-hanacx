@@ -142,6 +142,9 @@ pub struct HanacxDspParams {
     pub tape_mix_pct: f32,
     pub ms_width_pct: f32,
     pub ms_mono_hz: f32,
+    pub ens_timbre_pct: f32,
+    pub tape_warm_pct: f32,
+    pub ms_enhance_pct: f32,
 }
 
 impl Default for HanacxDspParams {
@@ -186,7 +189,7 @@ impl Default for HanacxDspParams {
         p.kick_hold_ms = [40.0, 30.0, 20.0]; p.kick_rel_ms = [160.0, 110.0, 80.0];
         p.room_lowcut_hz = 130.0; p.sub_focus_hz = 70.0;
         p.ens_voices = 6.0; p.ens_pitch_cents = 14.0; p.ens_time_ms = 25.0; p.ens_width_pct = 80.0;
-        p.tape_tone_hz = 14000.0; p.ms_width_pct = 100.0;
+        p.tape_tone_hz = 14000.0; p.ms_width_pct = 100.0; p.ens_timbre_pct = 60.0; p.tape_warm_pct = 30.0;
         p.loud_target_lufs = -14.0;
         p.loud_max_boost_db = 9.0;
         p.peq_count = 10;
@@ -575,6 +578,8 @@ pub struct HanacxEngine {
     ens_buf: Vec<f64>, ens_pos: usize, ens_ph: [f64; 8], ens_in: [f64; 3],
     tp_lo: [f64; 2], tp_tone: [f64; 2],
     ms_lp: f64,
+    ens_ph2: [f64; 8], ens_vlp: [f64; 8], tp_dc: [f64; 2],
+    ms_hp: f64, ms_apx: [f64; 3], ms_apy: [f64; 3],
     air_hp: [f64; 2], air_u: [f64; 2], air_f: [f64; 2],
     glue_sc_hp: [f64; 2], glue_env: f64, glue_gr: f64,
     haas_l: Vec<f64>, haas_r: Vec<f64>, haas_pos: usize,
@@ -640,6 +645,8 @@ impl HanacxEngine {
             ens_buf: vec![0.0; ((fs * 0.12) as usize).max(1024)], ens_pos: 0, ens_ph: [0.0, 0.9, 1.8, 2.7, 3.6, 4.5, 5.4, 6.3], ens_in: [0.0; 3],
             tp_lo: [0.0; 2], tp_tone: [0.0; 2],
             ms_lp: 0.0,
+            ens_ph2: [0.0, 1.3, 2.6, 3.9, 5.2, 0.7, 2.0, 3.3], ens_vlp: [0.0; 8], tp_dc: [0.0; 2],
+            ms_hp: 0.0, ms_apx: [0.0; 3], ms_apy: [0.0; 3],
             air_hp: [0.0; 2], air_u: [0.0; 2], air_f: [0.0; 2],
             glue_sc_hp: [0.0; 2], glue_env: 0.0, glue_gr: 0.0,
             haas_l: vec![0.0; haas_len], haas_r: vec![0.0; haas_len], haas_pos: 0,
@@ -1014,6 +1021,22 @@ impl HanacxEngine {
         let ens_hp_a = 1.0 - (-2.0 * PI * 200.0 / fs).exp();
         let ens_lp_a = 1.0 - (-2.0 * PI * 5000.0 / fs).exp();
         let ens_scale = ens_mix * 1.1 / (ens_n as f64).sqrt();
+        // per-voice character: every singer gets their own brightness and level so the choir is not one voice copied N times
+        const ENS_TONE: [f64; 8] = [0.9, 0.35, 0.7, 0.15, 0.55, 1.0, 0.25, 0.8];
+        const ENS_LVL: [f64; 8] = [0.0, 0.6, 0.25, 1.0, 0.4, 0.8, 0.15, 0.5];
+        const ENS_RATE2: [f64; 8] = [0.71, 0.53, 0.89, 0.61, 0.97, 0.47, 0.83, 0.67];
+        let ens_tb = (p.ens_timbre_pct as f64 / 100.0).clamp(0.0, 1.0);
+        let mut ens_va = [1.0f64; 8];
+        let mut ens_vg = [1.0f64; 8];
+        for v in 0..8 {
+            let fc = 8500.0 - ens_tb * ENS_TONE[v] * 5200.0;
+            ens_va[v] = 1.0 - (-2.0 * PI * fc / fs).exp();
+            ens_vg[v] = 1.0 - ens_tb * ENS_LVL[v] * 0.45;
+        }
+        let tp_warm = (p.tape_warm_pct as f64 / 100.0).clamp(0.0, 1.0) * 0.45;
+        let tp_dc_a = 1.0 - (-2.0 * PI * 12.0 / fs).exp();
+        let ms_enh = (p.ms_enhance_pct as f64 / 100.0).clamp(0.0, 1.0) * 0.6;
+        let ms_hp_a = 1.0 - (-2.0 * PI * 320.0 / fs).exp();
         let tp_mix = (p.tape_mix_pct as f64 / 100.0).clamp(0.0, 1.0);
         let tp_dr = 1.0 + (p.tape_drive_pct as f64 / 100.0).clamp(0.0, 1.0) * 5.0;
         let tp_bump = 10.0_f64.powf((p.tape_bump_db as f64).clamp(0.0, 6.0) / 20.0) - 1.0;
@@ -1282,13 +1305,19 @@ impl HanacxEngine {
                     let depth = (dev / (2.0 * PI * f)).min(0.012);
                     self.ens_ph[v] += 2.0 * PI * f / fs;
                     if self.ens_ph[v] > 2.0 * PI { self.ens_ph[v] -= 2.0 * PI; }
-                    let dly = (0.008 + ens_t * 0.001 * ENS_FRAC[v] + depth * (1.0 + self.ens_ph[v].sin())) * fs;
+                    self.ens_ph2[v] += 2.0 * PI * ENS_RATE2[v] / fs;
+                    if self.ens_ph2[v] > 2.0 * PI { self.ens_ph2[v] -= 2.0 * PI; }
+                    // two unrelated slow sines ~ a random walk: no audible fixed-rate chorus wobble
+                    let wob = 0.62 * self.ens_ph[v].sin() + 0.38 * self.ens_ph2[v].sin();
+                    let dly = (0.013 + ens_t * 0.001 * ENS_FRAC[v] + depth * (1.0 + wob)) * fs;
                     let rp = self.ens_pos as f64 - dly;
                     let rp = if rp < 0.0 { rp + ens_len as f64 } else { rp };
                     let i0 = rp.floor() as usize % ens_len;
                     let i1 = (i0 + 1) % ens_len;
                     let fr = rp - rp.floor();
-                    let s = self.ens_buf[i0] * (1.0 - fr) + self.ens_buf[i1] * fr;
+                    let s0 = self.ens_buf[i0] * (1.0 - fr) + self.ens_buf[i1] * fr;
+                    self.ens_vlp[v] += ens_va[v] * (s0 - self.ens_vlp[v]);
+                    let s = self.ens_vlp[v] * ens_vg[v];
                     let ang = (ENS_PAN[v] * ens_wid + 1.0) * PI / 4.0;
                     el += s * ang.cos(); er += s * ang.sin();
                 }
@@ -1299,16 +1328,31 @@ impl HanacxEngine {
                 for ch in 0..2 {
                     let x = if ch == 0 { l } else { r };
                     self.tp_lo[ch] += tp_lo_a * (x - self.tp_lo[ch]);
-                    let sat = (x * tp_dr).tanh() / tp_dr;
+                    // a small bias makes the curve asymmetric: even harmonics (tube/tape warmth) instead of only odd (fuzz)
+                    let sat0 = ((x * tp_dr + tp_warm).tanh() - tp_warm.tanh()) / tp_dr;
+                    self.tp_dc[ch] += tp_dc_a * (sat0 - self.tp_dc[ch]);
+                    let sat = sat0 - self.tp_dc[ch];
                     let wet = sat + self.tp_lo[ch] * tp_bump;
                     self.tp_tone[ch] += tp_tone_a * (wet - self.tp_tone[ch]);
                     let y = x + (self.tp_tone[ch] - x) * tp_mix;
                     if ch == 0 { l = y; } else { r = y; }
                 }
             }
-            if (ms_g - 1.0).abs() > 0.001 || ms_mono {
+            if (ms_g - 1.0).abs() > 0.001 || ms_mono || ms_enh > 0.001 {
                 let m = 0.5 * (l + r);
                 let mut s = 0.5 * (l - r);
+                if ms_enh > 0.001 {
+                    // Enhance: a phase-scrambled copy of the mids above 320 Hz is injected as pure Side. It widens mono / narrow
+                    // recordings (where scaling Side does nothing) and cancels exactly in a mono fold-down.
+                    self.ms_hp += ms_hp_a * (m - self.ms_hp);
+                    let mut y = m - self.ms_hp;
+                    const AP: [f64; 3] = [0.62, -0.38, 0.81];
+                    for k in 0..3 {
+                        let o = -AP[k] * y + self.ms_apx[k] + AP[k] * self.ms_apy[k];
+                        self.ms_apx[k] = y; self.ms_apy[k] = o; y = o;
+                    }
+                    s += y * ms_enh;
+                }
                 if ms_mono { self.ms_lp += ms_a * (s - self.ms_lp); s -= self.ms_lp; }   // bass side signal removed: sub stays mono
                 s *= ms_g;
                 l = m + s; r = m - s;
@@ -1912,11 +1956,19 @@ mod tests {
         assert!(sb < mb * 0.01, "bass must stay centred (side {sb}, mid {mb})");
         let (_, _, pk) = run(|p| { p.tape_mix_pct = 100.0; p.tape_drive_pct = 100.0; p.tape_bump_db = 6.0; }, |t| (2.0 * PI * 100.0 * t).sin() * 0.9);
         assert!(pk < 1.6, "tape saturation must stay bounded, peak {pk}");
+        // M/S Enhance: widens a mono source, leaves 50 Hz bass centred
+        let (se, me, _) = run(|p| p.ms_enhance_pct = 100.0, voice);
+        assert!(se > 1e-4 && se < me, "enhance must create side from a mono source: side {se} mid {me}");
+        let (sbe, mbe, _) = run(|p| p.ms_enhance_pct = 100.0, bass);
+        assert!(sbe < mbe * 0.05, "enhance must not widen bass (side {sbe}, mid {mbe})");
+        // tape warmth must not leave DC
+        let (_, _, pkw) = run(|p| { p.tape_mix_pct = 100.0; p.tape_drive_pct = 80.0; p.tape_warm_pct = 100.0; }, |t| (2.0 * PI * 200.0 * t).sin() * 0.5);
+        assert!(pkw < 1.2, "warm tape peak {pkw}");
     }
 
     #[test]
     fn params_layout_matches_cpp_header() {
-        assert_eq!(std::mem::size_of::<HanacxDspParams>(), 1212);
+        assert_eq!(std::mem::size_of::<HanacxDspParams>(), 1224);
     }
 
     #[test]
