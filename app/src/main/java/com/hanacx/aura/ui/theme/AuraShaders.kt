@@ -283,43 +283,6 @@ fun InteractivePeqCanvas(
             .height(if (skin != null) 340.dp else 240.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(tokens.canvasBg)
-            .drawWithContent {
-                drawContent()
-                if (skin != null) return@drawWithContent
-                // The "limiter wall": a glowing frame the curve can never leave. It heats from amber to red as the
-                // curve approaches +-12 dB, and two light comets race around it like track lights.
-                val inset = 1.2.dp.toPx()
-                val hot = (peakAbs / 12f).coerceIn(0f, 1f)
-                val wallC = androidx.compose.ui.graphics.lerp(Color(0xFFF59E0B), Color(0xFFE5484D), hot * hot)
-                val rr = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx())
-                val tl = Offset(inset, inset)
-                val sz = Size(size.width - inset * 2, size.height - inset * 2)
-                drawRoundRect(wallC.copy(alpha = 0.10f + 0.20f * hot), tl, sz, rr, style = Stroke(7.dp.toPx()))
-                drawRoundRect(
-                    wallC.copy(alpha = if (locked) 0.90f else 0.62f), tl, sz, rr,
-                    style = Stroke(1.4.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 6f)))
-                )
-                val rw = sz.width; val rh = sz.height; val per = 2f * (rw + rh)
-                fun onWall(d: Float): Offset {
-                    val t = ((d % per) + per) % per
-                    return when {
-                        t < rw -> Offset(inset + t, inset)
-                        t < rw + rh -> Offset(inset + rw, inset + (t - rw))
-                        t < 2f * rw + rh -> Offset(inset + rw - (t - rw - rh), inset + rh)
-                        else -> Offset(inset, inset + rh - (t - 2f * rw - rh))
-                    }
-                }
-                for (k in 0..1) {
-                    val head = (sweep + k * 0.5f) * per
-                    for (n in 0 until 20) {
-                        val a = 1f - n / 20f
-                        drawCircle(
-                            androidx.compose.ui.graphics.lerp(wallC, Color.White, a * 0.7f).copy(alpha = a * 0.9f),
-                            3.4.dp.toPx() * (0.25f + 0.75f * a), onWall(head - n * per * 0.007f)
-                        )
-                    }
-                }
-            }
             .pointerInput(locked) {
                 if (locked) return@pointerInput
                 var active = -1
