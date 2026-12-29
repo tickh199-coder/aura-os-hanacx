@@ -261,6 +261,19 @@ fun InteractivePeqCanvas(
         }
     }
 
+    // The readout bubble only lives while the finger is on a node (or a band was just changed); then it fades by itself.
+    var touching by remember { mutableStateOf(false) }
+    val tipAlpha = remember { androidx.compose.animation.core.Animatable(0f) }
+    val tipBand = bands.getOrNull(selectedIdx)
+    var tipFirst by remember { mutableStateOf(true) }
+    LaunchedEffect(selectedIdx, tipBand?.fc, tipBand?.gainDb, touching) {
+        if (tipFirst) { tipFirst = false; return@LaunchedEffect }
+        tipAlpha.snapTo(1f)
+        if (!touching) {
+            kotlinx.coroutines.delay(1500)
+            tipAlpha.animateTo(0f, androidx.compose.animation.core.tween(450))
+        }
+    }
     val bubblePaint = remember {
         Paint().apply { isAntiAlias = true; color = android.graphics.Color.WHITE; textSize = 24f; typeface = android.graphics.Typeface.MONOSPACE }
     }
@@ -322,6 +335,7 @@ fun InteractivePeqCanvas(
                         }
                         if (best >= 0) {
                             active = best
+                            touching = true
                             onSelectNow(best)
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
@@ -335,7 +349,8 @@ fun InteractivePeqCanvas(
                             onDragBandNow(active, newFc.roundToInt().toFloat(), (newGain * 10f).roundToInt() / 10f)
                         }
                     },
-                    onDragEnd = { active = -1 }
+                    onDragEnd = { active = -1; touching = false },
+                    onDragCancel = { active = -1; touching = false }
                 )
             }
     ) {
@@ -620,7 +635,9 @@ fun InteractivePeqCanvas(
             drawContext.canvas.nativeCanvas.drawText((i + 1).toString(), nx - 6f, ny - rNode - 6f, textPaint)
         }
         // Readout bubble for the selected band: type · frequency · gain, kept inside the frame.
-        bands.getOrNull(selectedIdx)?.let { sb ->
+        val tipA = tipAlpha.value
+        if (tipA > 0.01f) bands.getOrNull(selectedIdx)?.let { sb ->
+            val tipLayer = drawContext.canvas.nativeCanvas.saveLayerAlpha(null, (tipA * 255f).toInt().coerceIn(0, 255))
             val nx = ((ln(sb.fc.coerceIn(20f, 20000f)) - logMin) / (logMax - logMin)) * size.width
             val ny = midY - (softDb(sb.gainDb) / 16f) * (size.height * 0.38f)
             val fTxt = if (sb.fc >= 1000f) "%.1f kHz".format(sb.fc / 1000f) else "${sb.fc.roundToInt()} Hz"
@@ -646,6 +663,7 @@ fun InteractivePeqCanvas(
             drawRoundRect(accent.copy(alpha = 0.9f), Offset(bx, by), Size(bw, bh), androidx.compose.ui.geometry.CornerRadius(14f), style = Stroke(1.4f))
             drawRoundRect(Color.White.copy(alpha = 0.10f), Offset(bx + 3f, by + 3f), Size(bw - 6f, bh * 0.38f), androidx.compose.ui.geometry.CornerRadius(11f))
             drawContext.canvas.nativeCanvas.drawText(txt, bx + 13f, by + 27f, bubblePaint)
+            drawContext.canvas.nativeCanvas.restoreToCount(tipLayer)
         }
     }
 }
