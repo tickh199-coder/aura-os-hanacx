@@ -2075,6 +2075,18 @@ private fun RackSwitch(on: Boolean, tokens: AuraThemeTokens, onToggle: () -> Uni
 
 @Composable
 private fun PluginRackSection(dsp: DspConfig, tokens: AuraThemeTokens, alpha: Float, onUpdateDsp: (DspConfig) -> Unit) {
+    ProCard("Rack Master", "เปิด/ปิดทั้งแร็คในปุ่มเดียว เพื่อเทียบก่อน-หลัง", tokens, alpha,
+        action = { RackSwitch(dsp.rackOn, tokens) { onUpdateDsp(dsp.copy(rackOn = !dsp.rackOn)) } }) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Level Match (ปรับความดังให้เท่าเดิม)", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("เปิดตอนเทียบ A/B จะได้ฟังว่าดีขึ้นจริง ไม่ใช่แค่ดังขึ้น · ถ้าใช้ Sub Focus เพิ่มเบส ให้ปิดข้อนี้ ไม่งั้นเสียงร้องจะเบาลง", color = tokens.textMuted, fontSize = 10.sp)
+            }
+            RackSwitch(dsp.rackLevelMatch, tokens) { onUpdateDsp(dsp.copy(rackLevelMatch = !dsp.rackLevelMatch)) }
+        }
+        if (!dsp.rackOn) Text("แร็คปิดอยู่ — ทุกโมดูลด้านล่างไม่มีผลกับเสียง", color = Color(0xFFF59E0B), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    }
+
     // One-tap looks. They only set the rack modules; the rest of the chain is left as the user has it.
     ProCard("Plugin Rack", "โมดูลเสียงเปิด/ปิดได้ ปรับละเอียดได้ — Vocal Ensemble · Sub Focus · Tape · Mid/Side", tokens, alpha) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2094,7 +2106,7 @@ private fun PluginRackSection(dsp: DspConfig, tokens: AuraThemeTokens, alpha: Fl
                 val d = DspConfig()
                 onUpdateDsp(dsp.copy(
                     ensMixPct = d.ensMixPct, ensVoices = d.ensVoices, ensPitchCents = d.ensPitchCents, ensTimeMs = d.ensTimeMs, ensWidthPct = d.ensWidthPct,
-                    tapeDrivePct = d.tapeDrivePct, tapeToneHz = d.tapeToneHz, tapeBumpDb = d.tapeBumpDb, tapeMixPct = d.tapeMixPct,
+                    tapeDrivePct = d.tapeDrivePct, tapeToneHz = d.tapeToneHz, voxExcPct = d.voxExcPct, loudPct = d.loudPct, loudPhon = d.loudPhon, tapeBumpDb = d.tapeBumpDb, tapeMixPct = d.tapeMixPct,
                     msWidthPct = d.msWidthPct, msMonoHz = d.msMonoHz, ensTimbrePct = d.ensTimbrePct, tapeWarmPct = d.tapeWarmPct, msEnhancePct = d.msEnhancePct, subFocusPct = d.subFocusPct, subFocusHz = d.subFocusHz
                 ))
             }
@@ -2128,6 +2140,20 @@ private fun PluginRackSection(dsp: DspConfig, tokens: AuraThemeTokens, alpha: Fl
             DspSliderRow("Head Bump (เบสนูนแบบเทป)", dsp.tapeBumpDb, 0f, 6f, " dB", tokens) { onUpdateDsp(dsp.copy(tapeBumpDb = it)) }
             DspSliderRow("Warmth (ฮาร์มอนิกคู่ แบบหลอด/เทป)", dsp.tapeWarmPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(tapeWarmPct = it)) }
             DspLogSliderRow("Tone (ตัดแหลม)", dsp.tapeToneHz, 2000f, 20000f, " Hz", tokens) { onUpdateDsp(dsp.copy(tapeToneHz = it)) }
+        }
+    }
+
+    ProCard("Vocal Exciter", "เติมประกายและความใสให้เสียงร้อง (2.5–7 kHz) ด้วยฮาร์มอนิกเบาๆ ไม่ยกแหลมทั้งเพลง", tokens, alpha,
+        action = { RackSwitch(dsp.voxExcPct > 0.5f, tokens) { onUpdateDsp(dsp.copy(voxExcPct = if (dsp.voxExcPct > 0.5f) 0f else 40f)) } }) {
+        DspSliderRow("Amount", dsp.voxExcPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(voxExcPct = it)) }
+    }
+
+    ProCard("Dynamic Loudness", "ชดเชยหูไม่ไวเบส/แหลมตอนฟังเบา (Equal-Loudness) — ยิ่งฟังเบา ยิ่งเติมมาก", tokens, alpha,
+        action = { RackSwitch(dsp.loudPct > 0.5f, tokens) { onUpdateDsp(dsp.copy(loudPct = if (dsp.loudPct > 0.5f) 0f else 70f)) } }) {
+        DspSliderRow("Amount", dsp.loudPct, 0f, 100f, "%", tokens) { onUpdateDsp(dsp.copy(loudPct = it)) }
+        if (dsp.loudPct > 0.5f) {
+            DspSliderRow("ระดับที่ฟังอยู่ (85 = ดังมาก/ไม่ชดเชย, 40 = เบามาก)", dsp.loudPhon, 40f, 85f, " phon", tokens) { onUpdateDsp(dsp.copy(loudPhon = it)) }
+            Text("แอปไม่รู้ว่าคุณหมุนวอลลุ่มเครื่องไว้เท่าไร จึงให้ตั้งระดับเอง: ฟังเบาตอนกลางคืน ลองตั้ง 50–60", color = tokens.textMuted, fontSize = 10.sp)
         }
     }
 

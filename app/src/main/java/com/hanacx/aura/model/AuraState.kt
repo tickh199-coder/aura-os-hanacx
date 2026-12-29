@@ -286,6 +286,11 @@ data class DspConfig(
     val ensTimbrePct: Float = 60f,
     val tapeWarmPct: Float = 30f,
     val msEnhancePct: Float = 0f,
+    val rackOn: Boolean = true,
+    val rackLevelMatch: Boolean = false,
+    val voxExcPct: Float = 0f,
+    val loudPct: Float = 0f,
+    val loudPhon: Float = 70f,
     val crossfeedOn: Boolean = false,
     val crossfeedLevelDb: Float = 4.5f,
     val crossfeedFc: Float = 700f,
@@ -336,7 +341,7 @@ data class DspConfig(
     )
 ) {
     fun toNativeVector(): FloatArray {
-        val out = FloatArray(62 + 32 * 5 + 4 * 8 + 4 * 3 + 7 + 17 + 3 + 11 + 3) // 307 floats exact
+        val out = FloatArray(62 + 32 * 5 + 4 * 8 + 4 * 3 + 7 + 17 + 3 + 11 + 3 + 5) // 312 floats exact
         var k = 0
         fun put(v: Float) { out[k++] = v }
         fun putB(b: Boolean) { out[k++] = if (b) 1f else 0f }
@@ -388,6 +393,7 @@ data class DspConfig(
         put(tapeDrivePct); put(tapeToneHz); put(tapeBumpDb); put(tapeMixPct)
         put(msWidthPct); put(msMonoHz)
         put(ensTimbrePct); put(tapeWarmPct); put(msEnhancePct)
+        putB(rackOn); putB(rackLevelMatch); put(voxExcPct); put(loudPct); put(loudPhon)
         return out
     }
 }

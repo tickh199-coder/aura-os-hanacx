@@ -145,6 +145,11 @@ pub struct HanacxDspParams {
     pub ens_timbre_pct: f32,
     pub tape_warm_pct: f32,
     pub ms_enhance_pct: f32,
+    pub rack_on: f32,
+    pub rack_level: f32,
+    pub vox_exc_pct: f32,
+    pub loud_pct: f32,
+    pub loud_phon: f32,
 }
 
 impl Default for HanacxDspParams {
@@ -189,7 +194,7 @@ impl Default for HanacxDspParams {
         p.kick_hold_ms = [40.0, 30.0, 20.0]; p.kick_rel_ms = [160.0, 110.0, 80.0];
         p.room_lowcut_hz = 130.0; p.sub_focus_hz = 70.0;
         p.ens_voices = 6.0; p.ens_pitch_cents = 14.0; p.ens_time_ms = 25.0; p.ens_width_pct = 80.0;
-        p.tape_tone_hz = 14000.0; p.ms_width_pct = 100.0; p.ens_timbre_pct = 60.0; p.tape_warm_pct = 30.0;
+        p.tape_tone_hz = 14000.0; p.ms_width_pct = 100.0; p.ens_timbre_pct = 60.0; p.tape_warm_pct = 30.0; p.rack_on = 1.0; p.rack_level = 0.0; p.loud_phon = 70.0;
         p.loud_target_lufs = -14.0;
         p.loud_max_boost_db = 9.0;
         p.peq_count = 10;
@@ -580,6 +585,7 @@ pub struct HanacxEngine {
     ms_lp: f64,
     ens_ph2: [f64; 8], ens_vlp: [f64; 8], tp_dc: [f64; 2],
     ms_hp: f64, ms_apx: [f64; 3], ms_apy: [f64; 3],
+    rk_ei: f64, rk_eo: f64, rk_g: f64, ld_lp: [f64; 2], ld_hl: [f64; 2], vx: [f64; 2],
     air_hp: [f64; 2], air_u: [f64; 2], air_f: [f64; 2],
     glue_sc_hp: [f64; 2], glue_env: f64, glue_gr: f64,
     haas_l: Vec<f64>, haas_r: Vec<f64>, haas_pos: usize,
@@ -647,6 +653,7 @@ impl HanacxEngine {
             ms_lp: 0.0,
             ens_ph2: [0.0, 1.3, 2.6, 3.9, 5.2, 0.7, 2.0, 3.3], ens_vlp: [0.0; 8], tp_dc: [0.0; 2],
             ms_hp: 0.0, ms_apx: [0.0; 3], ms_apy: [0.0; 3],
+            rk_ei: 0.0, rk_eo: 0.0, rk_g: 1.0, ld_lp: [0.0; 2], ld_hl: [0.0; 2], vx: [0.0; 2],
             air_hp: [0.0; 2], air_u: [0.0; 2], air_f: [0.0; 2],
             glue_sc_hp: [0.0; 2], glue_env: 0.0, glue_gr: 0.0,
             haas_l: vec![0.0; haas_len], haas_r: vec![0.0; haas_len], haas_pos: 0,
@@ -1045,6 +1052,29 @@ impl HanacxEngine {
         let ms_g = (p.ms_width_pct as f64 / 100.0).clamp(0.0, 2.0);
         let ms_mono = p.ms_mono_hz as f64 >= 20.0;
         let ms_a = 1.0 - (-2.0 * PI * (p.ms_mono_hz as f64).clamp(20.0, 400.0) / fs).exp();
+        // master switch for the whole rack
+        let rack_on = p.rack_on > 0.5;
+        let sf_g = if rack_on { sf_g } else { 0.0 };
+        let ens_mix = if rack_on { ens_mix } else { 0.0 };
+        let ens_scale = if rack_on { ens_scale } else { 0.0 };
+        let tp_mix = if rack_on { tp_mix } else { 0.0 };
+        let ms_g = if rack_on { ms_g } else { 1.0 };
+        let ms_mono = ms_mono && rack_on;
+        let ms_enh = if rack_on { ms_enh } else { 0.0 };
+        let vx_amt = if rack_on { (p.vox_exc_pct as f64 / 100.0).clamp(0.0, 1.0) * 0.5 } else { 0.0 };
+        let vx_hp_a = 1.0 - (-2.0 * PI * 2500.0 / fs).exp();
+        let vx_lp_a = 1.0 - (-2.0 * PI * 7000.0 / fs).exp();
+        // Dynamic Loudness: equal-loudness compensation for quiet listening (reference 85 phon = no change)
+        let ld_a = if rack_on { (p.loud_pct as f64 / 100.0).clamp(0.0, 1.0) } else { 0.0 };
+        let ld_def = (85.0 - (p.loud_phon as f64).clamp(40.0, 85.0)).max(0.0);
+        let ld_gb = 10.0_f64.powf((ld_def * 0.22 * ld_a).min(10.0) / 20.0) - 1.0;
+        let ld_gt = 10.0_f64.powf((ld_def * 0.09 * ld_a).min(4.0) / 20.0) - 1.0;
+        let ld_lp_a = 1.0 - (-2.0 * PI * 110.0 / fs).exp();
+        let ld_hp_a = 1.0 - (-2.0 * PI * 7000.0 / fs).exp();
+        let rk_any = sf_g > 0.0 || ens_mix > 0.001 || tp_mix > 0.001 || (ms_g - 1.0).abs() > 0.001 || ms_mono || ms_enh > 0.001 || vx_amt > 0.0 || (ld_a > 0.0 && ld_def > 0.0);
+        let rk_lm = rk_any && p.rack_level > 0.5;
+        let rk_sm = 1.0 - (-1.0 / (0.4 * fs)).exp();
+        let rk_gs = 1.0 - (-1.0 / (0.15 * fs)).exp();
 
         let air_g = (p.air_pct as f64 / 100.0) * 1.8;
         let air_a = 1.0 - (-2.0 * PI * 5000.0 / fs).exp();
@@ -1279,6 +1309,7 @@ impl HanacxEngine {
                     if ch == 0 { l += self.vb_out_lp[1] * vb_g; } else { r += self.vb_out_lp[3] * vb_g; }
                 }
             }
+            let rk_ein = if rk_lm { l * l + r * r } else { 0.0 };
             if sf_g > 0.0 {
                 for ch in 0..2 {
                     let v = if ch == 0 { l } else { r };
@@ -1356,6 +1387,37 @@ impl HanacxEngine {
                 if ms_mono { self.ms_lp += ms_a * (s - self.ms_lp); s -= self.ms_lp; }   // bass side signal removed: sub stays mono
                 s *= ms_g;
                 l = m + s; r = m - s;
+            }
+            if vx_amt > 0.0 {
+                let m = 0.5 * (l + r);
+                self.vx[0] += vx_hp_a * (m - self.vx[0]);
+                let b0 = m - self.vx[0];
+                self.vx[1] += vx_lp_a * (b0 - self.vx[1]);
+                let b = self.vx[1];
+                let gen = (b * 3.0 + 0.3).tanh() - 0.3_f64.tanh() - b * 2.75;
+                l += gen * vx_amt; r += gen * vx_amt;
+            }
+            if ld_a > 0.0 && ld_def > 0.0 {
+                for ch in 0..2 {
+                    let mut x = if ch == 0 { l } else { r };
+                    self.ld_lp[ch] += ld_lp_a * (x - self.ld_lp[ch]);
+                    x += ld_gb * self.ld_lp[ch];
+                    self.ld_hl[ch] += ld_hp_a * (x - self.ld_hl[ch]);
+                    x += ld_gt * (x - self.ld_hl[ch]);
+                    if ch == 0 { l = x; } else { r = x; }
+                }
+            }
+            if rk_lm {
+                // Level match: the rack never changes the loudness, so A/B shows quality, not volume
+                self.rk_ei += rk_sm * (rk_ein - self.rk_ei);
+                self.rk_eo += rk_sm * (l * l + r * r - self.rk_eo);
+                let tg = ((self.rk_ei + 1e-12) / (self.rk_eo + 1e-12)).sqrt().clamp(0.5, 1.6);
+                self.rk_g += rk_gs * (tg - self.rk_g);
+                l *= self.rk_g; r *= self.rk_g;
+            } else if self.rk_g != 1.0 {
+                self.rk_g += rk_gs * (1.0 - self.rk_g);
+                if (self.rk_g - 1.0).abs() < 1e-6 { self.rk_g = 1.0; }
+                l *= self.rk_g; r *= self.rk_g;
             }
             if air_g > 0.0 {
                 for ch in 0..2 {
@@ -1956,6 +2018,16 @@ mod tests {
         assert!(sb < mb * 0.01, "bass must stay centred (side {sb}, mid {mb})");
         let (_, _, pk) = run(|p| { p.tape_mix_pct = 100.0; p.tape_drive_pct = 100.0; p.tape_bump_db = 6.0; }, |t| (2.0 * PI * 100.0 * t).sin() * 0.9);
         assert!(pk < 1.6, "tape saturation must stay bounded, peak {pk}");
+        // Level Match keeps loudness constant (so A/B is fair)
+        let (_, m_off, _) = run(|p| { p.ens_mix_pct = 100.0; p.tape_mix_pct = 100.0; p.tape_drive_pct = 100.0; p.rack_level = 1.0; }, voice);
+        let (_, m_base, _) = run(|_| {}, voice);
+        assert!((m_off / m_base).sqrt() > 0.8 && (m_off / m_base).sqrt() < 1.25, "level match ratio {}", (m_off / m_base).sqrt());
+        // master switch off = rack does nothing
+        let (s_off, _, _) = run(|p| { p.rack_on = 0.0; p.ens_mix_pct = 100.0; p.ms_width_pct = 200.0; p.ms_enhance_pct = 100.0; }, voice);
+        assert!(s_off < 1e-9, "rack off must be transparent");
+        // vocal exciter + loudness stay bounded and finite
+        let (_, _, pkv) = run(|p| { p.vox_exc_pct = 100.0; p.loud_pct = 100.0; p.loud_phon = 40.0; }, voice);
+        assert!(pkv < 1.5, "exciter/loudness peak {pkv}");
         // M/S Enhance: widens a mono source, leaves 50 Hz bass centred
         let (se, me, _) = run(|p| p.ms_enhance_pct = 100.0, voice);
         assert!(se > 1e-4 && se < me, "enhance must create side from a mono source: side {se} mid {me}");
@@ -1968,7 +2040,7 @@ mod tests {
 
     #[test]
     fn params_layout_matches_cpp_header() {
-        assert_eq!(std::mem::size_of::<HanacxDspParams>(), 1224);
+        assert_eq!(std::mem::size_of::<HanacxDspParams>(), 1244);
     }
 
     #[test]

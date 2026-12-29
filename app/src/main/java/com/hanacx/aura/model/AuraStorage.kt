@@ -182,7 +182,7 @@ object AuraPresetStorage {
         put("lateRefPct", d.lateRefPct.toDouble())
         put("roomBleedPct", d.roomBleedPct.toDouble())
         put("roomLowCutHz", d.roomLowCutHz.toDouble()); put("subFocusPct", d.subFocusPct.toDouble()); put("subFocusHz", d.subFocusHz.toDouble())
-        put("ensMixPct", d.ensMixPct.toDouble()); put("ensVoices", d.ensVoices.toDouble()); put("ensPitchCents", d.ensPitchCents.toDouble()); put("ensTimeMs", d.ensTimeMs.toDouble()); put("ensWidthPct", d.ensWidthPct.toDouble()); put("tapeDrivePct", d.tapeDrivePct.toDouble()); put("tapeToneHz", d.tapeToneHz.toDouble()); put("tapeBumpDb", d.tapeBumpDb.toDouble()); put("tapeMixPct", d.tapeMixPct.toDouble()); put("msWidthPct", d.msWidthPct.toDouble()); put("msMonoHz", d.msMonoHz.toDouble()); put("ensTimbrePct", d.ensTimbrePct.toDouble()); put("tapeWarmPct", d.tapeWarmPct.toDouble()); put("msEnhancePct", d.msEnhancePct.toDouble())
+        put("ensMixPct", d.ensMixPct.toDouble()); put("ensVoices", d.ensVoices.toDouble()); put("ensPitchCents", d.ensPitchCents.toDouble()); put("ensTimeMs", d.ensTimeMs.toDouble()); put("ensWidthPct", d.ensWidthPct.toDouble()); put("tapeDrivePct", d.tapeDrivePct.toDouble()); put("tapeToneHz", d.tapeToneHz.toDouble()); put("tapeBumpDb", d.tapeBumpDb.toDouble()); put("tapeMixPct", d.tapeMixPct.toDouble()); put("msWidthPct", d.msWidthPct.toDouble()); put("msMonoHz", d.msMonoHz.toDouble()); put("ensTimbrePct", d.ensTimbrePct.toDouble()); put("tapeWarmPct", d.tapeWarmPct.toDouble()); put("msEnhancePct", d.msEnhancePct.toDouble()); put("rackOn", d.rackOn); put("rackLevelMatch", d.rackLevelMatch); put("voxExcPct", d.voxExcPct.toDouble()); put("loudPct", d.loudPct.toDouble()); put("loudPhon", d.loudPhon.toDouble())
         put("crossfeedOn", d.crossfeedOn)
         put("crossfeedLevelDb", d.crossfeedLevelDb.toDouble())
         put("crossfeedFc", d.crossfeedFc.toDouble())
@@ -347,6 +347,11 @@ object AuraPresetStorage {
             ensTimbrePct = o.optDouble("ensTimbrePct", def.ensTimbrePct.toDouble()).toFloat(),
             tapeWarmPct = o.optDouble("tapeWarmPct", def.tapeWarmPct.toDouble()).toFloat(),
             msEnhancePct = o.optDouble("msEnhancePct", def.msEnhancePct.toDouble()).toFloat(),
+            rackOn = o.optBoolean("rackOn", def.rackOn),
+            rackLevelMatch = o.optBoolean("rackLevelMatch", def.rackLevelMatch),
+            voxExcPct = o.optDouble("voxExcPct", def.voxExcPct.toDouble()).toFloat(),
+            loudPct = o.optDouble("loudPct", def.loudPct.toDouble()).toFloat(),
+            loudPhon = o.optDouble("loudPhon", def.loudPhon.toDouble()).toFloat(),
             crossfeedOn = o.optBoolean("crossfeedOn", def.crossfeedOn),
             crossfeedLevelDb = o.optDouble("crossfeedLevelDb", def.crossfeedLevelDb.toDouble()).toFloat(),
             crossfeedFc = o.optDouble("crossfeedFc", def.crossfeedFc.toDouble()).toFloat(),
