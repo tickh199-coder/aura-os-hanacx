@@ -272,6 +272,8 @@ fun SoundLabScreen(
                         }
 
                         LabMode.DYNAMICS -> {
+                            BassCommandCard(dsp, telemetry, spectrum64, tokens, alpha, onUpdateDsp)
+                          Box {
                             DynamicsFullRackSection(
                                 dsp = dsp,
                                 telemetry = telemetry,
@@ -281,6 +283,8 @@ fun SoundLabScreen(
                                 alpha = alpha,
                                 onUpdateDsp = onUpdateDsp
                             )
+                            if (PeqLook.dynLocked) Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { } })
+                          }
                         }
 
                         LabMode.SPATIAL -> {
@@ -969,6 +973,80 @@ private fun ToneAnd32PeqSection(
     }
 }
 
+/** Bass & Dynamics control centre: live low-end meters, boost budget with auto-safe, one-tap bass characters with an intensity macro, and a value lock. */
+@Composable
+private fun BassCommandCard(dsp: DspConfig, telemetry: EngineTelemetry, spectrum64: FloatArray, tokens: AuraThemeTokens, alpha: Float, onUpdateDsp: (DspConfig) -> Unit) {
+    val ctx = LocalContext.current
+    val locked = PeqLook.dynLocked
+    val upd: (DspConfig) -> Unit = { if (!locked) onUpdateDsp(it) }
+    var profile by remember { mutableStateOf("") }
+    var intensity by remember { mutableFloatStateOf(0.7f) }
+    // 64 log-spaced bins 20 Hz..20 kHz: <60 Hz is bins 0..10, 60-250 Hz is 11..21
+    fun band(a: Int, b: Int): Float { var m = 0f; for (i in a..b) if (i < spectrum64.size) m = maxOf(m, spectrum64[i]); return m.coerceIn(0f, 1f) }
+    val sub = band(0, 10); val bass = band(11, 21)
+    // rough low-end boost the chain adds (dB): shelf + multiband low + sub focus + harmonic/virtual bass
+    val budget = maxOf(0f, dsp.bassDb) + maxOf(0f, dsp.mbLowDb) * dsp.mbPct / 100f + dsp.subFocusPct * 0.05f + dsp.bassEnhancePct * 0.03f + dsp.vbassPct * 0.02f
+    val limit = 9f
+    val hot = budget > limit || telemetry.truePeakDb > -0.3f
+    fun apply(name: String, k: Float) {
+        val d = dsp
+        upd(when (name) {
+            "Tight" -> d.copy(bassDb = 2f * k, bassFreq = 80f, subFocusPct = 30f * k, subFocusHz = 70f, mudCutDb = maxOf(d.mudCutDb, 2f), bassEnhancePct = 20f * k, vbassPct = 0f, mbLowDb = 1f * k)
+            "Deep" -> d.copy(bassDb = 3f * k, bassFreq = 55f, subFocusPct = 70f * k, subFocusHz = 50f, bassEnhancePct = 35f * k, vbassPct = 25f * k, mbLowDb = 2f * k)
+            "Club" -> d.copy(bassDb = 4f * k, bassFreq = 70f, subFocusPct = 55f * k, subFocusHz = 60f, bassEnhancePct = 50f * k, exciterPct = 25f * k, mbLowDb = 3f * k)
+            else -> d.copy(bassDb = 3f * k, bassFreq = 45f, subFocusPct = 80f * k, subFocusHz = 40f, vbassPct = 35f * k, bassEnhancePct = 25f * k, roomLowCutHz = maxOf(d.roomLowCutHz, 300f))
+        })
+    }
+    ProCard("Bass Command", "คุมเบสและไดนามิกในที่เดียว — มิเตอร์ซับสด · งบเบสปลอดภัย · ปรับแรงด้วยแถบเดียว", tokens, alpha,
+        action = {
+            Box(
+                Modifier.clip(RoundedCornerShape(99.dp))
+                    .background(if (locked) Color(0xFFF59E0B) else tokens.elevated)
+                    .border(1.dp, if (locked) Color(0xFFF59E0B) else tokens.hairline, RoundedCornerShape(99.dp))
+                    .clickable { PeqLook.dynLocked = !PeqLook.dynLocked; PeqLook.save(ctx) }
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) { Text(if (locked) "🔒 ล็อกค่า" else "🔓 ปลดล็อก", color = if (locked) Color.Black else tokens.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+        }) {
+        if (locked) Text("ล็อกอยู่ — สไลเดอร์และปุ่มในหน้านี้ถูกกันไม่ให้เผลอแตะ กด 🔒 เพื่อปลดล็อก", color = Color(0xFFF59E0B), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        listOf("SUB < 60 Hz" to sub, "BASS 60–250 Hz" to bass).forEach { (lbl, v) ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(lbl, color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp, modifier = Modifier.width(96.dp))
+                Box(Modifier.weight(1f).height(7.dp).clip(CircleShape).background(tokens.strong.copy(alpha = 0.5f))) {
+                    Box(Modifier.fillMaxWidth(v).fillMaxHeight().clip(CircleShape).background(tokens.accent))
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("BOOST BUDGET", color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp, modifier = Modifier.width(96.dp))
+            Box(Modifier.weight(1f).height(7.dp).clip(CircleShape).background(tokens.strong.copy(alpha = 0.5f))) {
+                Box(Modifier.fillMaxWidth((budget / 14f).coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape).background(if (hot) Color(0xFFE5484D) else Color(0xFF34D399)))
+            }
+            Text("+${"%.1f".format(budget)} dB", color = if (hot) Color(0xFFE5484D) else tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+        if (hot) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                if (budget > limit) "เบสรวมยกเกิน ~${limit.toInt()} dB เสี่ยงแตกและลิมิตเตอร์ทำงานหนัก" else "พีคใกล้ 0 dBTP — เสี่ยงแตก",
+                color = Color(0xFFE5484D), fontSize = 11.sp, modifier = Modifier.weight(1f)
+            )
+            SmallActionPill("Auto-safe", Color(0xFFE5484D), Color.White, Modifier) {
+                val f = (limit - 1f) / maxOf(budget, 0.1f)
+                upd(dsp.copy(bassDb = dsp.bassDb * f, mbLowDb = dsp.mbLowDb * f, subFocusPct = dsp.subFocusPct * f, bassEnhancePct = dsp.bassEnhancePct * f, vbassPct = dsp.vbassPct * f))
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("Tight", "Deep", "Club", "Cinema").forEach { n ->
+                ToggleTile(n, profile == n, tokens, Modifier.weight(1f)) { profile = n; apply(n, intensity) }
+            }
+        }
+        DspSliderRow("แรงเบส (Intensity)", intensity * 100f, 0f, 120f, "%", tokens) { v ->
+            intensity = v / 100f
+            if (profile.isNotEmpty()) apply(profile, intensity)
+        }
+        Text("เลือกแนวเบสแล้วใช้แถบนี้เพิ่ม/ลดความแรงทั้งชุดพร้อมกัน — ค่าอื่นของเสียงไม่ถูกแตะ", color = tokens.textMuted, fontSize = 10.sp)
+    }
+}
+
+
 @Composable
 private fun DynamicsFullRackSection(
     dsp: DspConfig,
@@ -1362,11 +1440,13 @@ fun DspLogSliderRow(label: String, value: Float, min: Float, max: Float, unit: S
 
 @Composable
 private fun ToggleTile(label: String, active: Boolean, tokens: AuraThemeTokens, modifier: Modifier, onClick: () -> Unit) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val bgC by animateColorAsState(if (active) tokens.accent else tokens.elevated, tween(160), label = "tileBg")
     Box(
-        modifier.clip(RoundedCornerShape(9.dp))
-            .background(if (active) tokens.accent else tokens.elevated)
+        modifier.bounceClick { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); onClick() }
+            .clip(RoundedCornerShape(9.dp))
+            .background(bgC)
             .border(1.dp, if (active) tokens.accent else tokens.hairline, RoundedCornerShape(9.dp))
-            .clickable { onClick() }
             .padding(horizontal = 6.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
     ) {
