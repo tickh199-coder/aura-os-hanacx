@@ -2110,6 +2110,15 @@ private fun PluginRackSection(dsp: DspConfig, tokens: AuraThemeTokens, alpha: Fl
                     msWidthPct = d.msWidthPct, msMonoHz = d.msMonoHz, ensTimbrePct = d.ensTimbrePct, tapeWarmPct = d.tapeWarmPct, msEnhancePct = d.msEnhancePct, subFocusPct = d.subFocusPct, subFocusHz = d.subFocusHz
                 ))
             }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallActionPill("Night Listening", tokens.elevated, tokens.textPrimary, Modifier.weight(1f)) {
+                onUpdateDsp(dsp.copy(loudPct = 70f, loudPhon = 55f, subFocusPct = maxOf(dsp.subFocusPct, 25f), voxExcPct = maxOf(dsp.voxExcPct, 20f)))
+            }
+            SmallActionPill("Warm Vocal", tokens.elevated, tokens.textPrimary, Modifier.weight(1f)) {
+                onUpdateDsp(dsp.copy(voxExcPct = 35f, tapeMixPct = 40f, tapeDrivePct = 25f, tapeWarmPct = 50f, tapeBumpDb = 1f, tapeToneHz = 13000f))
+            }
+        }
         }
     }
 

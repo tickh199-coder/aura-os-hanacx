@@ -557,7 +557,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                     else -> "${tracks.getOrNull(activeIdx)?.format ?: "PCM"} • ${routeInfo.routeKind} ${routeInfo.sampleRateHz / 1000}kHz"
                                 }
                                 val miniLive = captureActive || activeRadio != null || activeIdx < 0
-                                val miniRadioLogo = rememberRadioLogo(activeRadio?.icon)
+                                val miniRadioLogo = rememberRadioLogo(activeRadio?.icon, activeRadio?.url ?: "")
                                 WebMiniPlayer(
                                     title = miniTitle,
                                     subtitle = if (!miniLive) listOfNotNull(tracks.getOrNull(activeIdx)?.artist?.takeIf { it.isNotBlank() }, tracks.getOrNull(activeIdx)?.format).joinToString(" • ").ifEmpty { miniSub } else miniSub,
@@ -795,6 +795,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                         track = tracks.getOrNull(activeIdx).takeIf { activeRadio == null && !captureActive },
                         isRadio = activeRadio != null || captureActive || activeIdx < 0,
                         radioIcon = activeRadio?.icon,
+                        radioStreamUrl = activeRadio?.url ?: "",
                         isPlaying = isPlaying,
                         playToken = playToken,
                         durationMs = streamer.durationMs,

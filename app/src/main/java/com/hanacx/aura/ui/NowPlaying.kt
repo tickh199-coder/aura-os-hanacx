@@ -152,6 +152,7 @@ fun NowPlayingScreen(
     track: LocalTrack?,
     isRadio: Boolean,
     radioIcon: String?,
+    radioStreamUrl: String = "",
     isPlaying: Boolean,
     playToken: Int,
     durationMs: Long,
@@ -187,7 +188,7 @@ fun NowPlayingScreen(
     val artUri = TrackArt.current
     LaunchedEffect(artUri) { if (artUri != null) TrackArt.ensure(ctx, artUri) }
     LaunchedEffect(track?.uri) { if (track != null) TrackMetaStore.ensure(ctx, track.uri, track.format) }
-    val radioLogo = rememberRadioLogo(if (isRadio) radioIcon else null)
+    val radioLogo = rememberRadioLogo(if (isRadio) radioIcon else null, if (isRadio) radioStreamUrl else "")
     val art = if (isRadio) null else (TrackArt.get(artUri) ?: AuraImages.get(AuraImageKind.COVER))
 
     // ---- lyrics ----
