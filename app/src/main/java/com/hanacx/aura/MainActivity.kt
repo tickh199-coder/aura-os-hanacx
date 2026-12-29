@@ -283,7 +283,14 @@ fun AuraRootApp(hwSr: Int = 48000) {
                         mbPct = if (p.dsp.mbPct > 0f) p.dsp.mbPct else dsp.mbPct,
                         crossfeedOn = p.dsp.crossfeedOn || dsp.crossfeedOn,
                         deqMasterOn = p.dsp.deqMasterOn || dsp.deqMasterOn,
-                        loudAutoOn = p.dsp.loudAutoOn || dsp.loudAutoOn
+                        loudAutoOn = p.dsp.loudAutoOn || dsp.loudAutoOn,
+                        subFocusPct = if (p.dsp.subFocusPct > 0f) p.dsp.subFocusPct else dsp.subFocusPct, subFocusHz = if (p.dsp.subFocusPct > 0f) p.dsp.subFocusHz else dsp.subFocusHz,
+                        ensMixPct = if (p.dsp.ensMixPct > 0f) p.dsp.ensMixPct else dsp.ensMixPct, ensVoices = if (p.dsp.ensMixPct > 0f) p.dsp.ensVoices else dsp.ensVoices,
+                        tapeMixPct = if (p.dsp.tapeMixPct > 0f) p.dsp.tapeMixPct else dsp.tapeMixPct, tapeDrivePct = if (p.dsp.tapeMixPct > 0f) p.dsp.tapeDrivePct else dsp.tapeDrivePct,
+                        voxExcPct = if (p.dsp.voxExcPct > 0f) p.dsp.voxExcPct else dsp.voxExcPct,
+                        loudPct = if (p.dsp.loudPct > 0f) p.dsp.loudPct else dsp.loudPct, loudPhon = if (p.dsp.loudPct > 0f) p.dsp.loudPhon else dsp.loudPhon,
+                        msEnhancePct = if (p.dsp.msEnhancePct > 0f) p.dsp.msEnhancePct else dsp.msEnhancePct,
+                        kickOn = p.dsp.kickOn || dsp.kickOn, resoOn = p.dsp.resoOn || dsp.resoOn
                     )
                 }
                 activePreset = p.name

@@ -440,7 +440,74 @@ object AuraPresets {
             DspConfig(widthPct = 88f, stagePct = 65f, depthPct = 55f, crossfeedOn = true, crossfeedLevelDb = 4.5f, crossfeedFc = 700f, crossfeedDelayUs = 260f))
     )
 
+    /** Extra presets that showcase the Plugin Rack (not in the 60 web presets). */
+    private val rackShowcase: List<AuraPreset> = listOf(
+        AuraPreset("Choir Stage", "vocal", "VOCAL ENSEMBLE · DRY BASS", "เสียงร้องหนาเป็นคอรัสหลายคน เวทีกว้าง เบสไม่เข้ารีเวิร์บ",
+            DspConfig(bassDb = 1f, mudCutDb = 2f, clarityDb = 2.5f, deEsserDepthDb = 4f, airPct = 12f, gluePct = 16f, roomMixPct = 18f, roomLowCutHz = 300f,
+                ensMixPct = 45f, ensVoices = 8f, ensPitchCents = 16f, ensTimeMs = 28f, ensWidthPct = 85f, ensTimbrePct = 70f, voxExcPct = 18f, crossfeedOn = true)),
+        AuraPreset("Warm Vocal", "vocal", "TAPE + VOCAL EXCITER", "เสียงร้องอุ่นนุ่ม มีประกายเบาๆ ไม่แสบ",
+            DspConfig(bassDb = 1.2f, mudCutDb = 1.5f, clarityDb = 1.8f, deEsserDepthDb = 4.5f, voxExcPct = 35f, tapeMixPct = 40f, tapeDrivePct = 25f, tapeWarmPct = 50f,
+                tapeBumpDb = 1f, tapeToneHz = 13000f, gluePct = 14f, crossfeedOn = true)),
+        AuraPreset("Vintage Tape", "genre", "TAPE SATURATION · HEAD BUMP", "ความอุ่นแบบเทปเต็มๆ เบสนูน แหลมนุ่ม",
+            DspConfig(bassDb = 1f, trebleDb = -0.5f, tapeMixPct = 70f, tapeDrivePct = 40f, tapeWarmPct = 45f, tapeBumpDb = 2f, tapeToneHz = 11000f, gluePct = 20f, crossfeedOn = true)),
+        AuraPreset("Wide Stage", "spatial", "M/S ENHANCE · BASS MONO", "เวทีกว้างด้วย Side อย่างเดียว เสียงร้องกลางนิ่ง เบสอยู่กลาง",
+            DspConfig(msWidthPct = 135f, msEnhancePct = 45f, msMonoHz = 120f, stagePct = 50f, depthPct = 40f, roomMixPct = 12f, roomLowCutHz = 250f)),
+        AuraPreset("Night Listening", "util", "DYNAMIC LOUDNESS · 55 PHON", "ฟังเบากลางคืนแต่ยังได้ยินเบสและแหลมครบ",
+            DspConfig(bassDb = 1f, loudPct = 70f, loudPhon = 55f, subFocusPct = 25f, voxExcPct = 20f, gluePct = 30f, mbPct = 25f, monitorGainDb = -2f, limiterCeilDb = -2f, limAdaptive = true))
+    )
+
+    /**
+     * The 60 web presets only know the original engine. Here each one is bound to the newer stages that suit it
+     * (reverb low-cut, Sub Focus, Vocal Exciter/Ensemble, Tape, M/S Enhance, Dynamic Loudness, Kick Sidechain, Resonance suppressor).
+     * Flat reference presets and the LAB experiments are left exactly as designed; a stage the preset already sets is not touched.
+     */
+    fun upgrade(p: AuraPreset): AuraPreset {
+        val n = p.name.lowercase()
+        val d = p.dsp
+        val tags = mutableListOf<String>()
+        var o = d
+        fun has(vararg k: String) = k.any { n.contains(it) }
+        val flat = has("studio reference", "neutral monitor", "mastering")
+        if (n.startsWith("lab-")) {
+            if (has("60-phon")) { o = o.copy(loudPct = 100f, loudPhon = 60f); tags += "DYN LOUDNESS" }
+            if (has("triode")) { o = o.copy(tapeMixPct = 40f, tapeDrivePct = 30f, tapeWarmPct = 60f, tapeBumpDb = 1f); tags += "TAPE" }
+        } else if (!flat) {
+            val smallSpk = has("phantom", "speaker", "laptop", "phone")
+            if (d.roomMixPct >= 12f && d.roomLowCutHz <= 130f) { o = o.copy(roomLowCutHz = if (d.roomMixPct >= 30f) 280f else 200f); tags += "ROOM LOW-CUT" }
+            if (!smallSpk && d.subFocusPct == 0f && (d.bassDb >= 2.5f || d.bassEnhancePct >= 35f)) {
+                o = o.copy(subFocusPct = (d.bassDb * 9f).coerceIn(20f, 55f), subFocusHz = d.bassFreq.coerceIn(45f, 80f)); tags += "SUB FOCUS"
+            }
+            if (d.voxExcPct == 0f && (p.cat == "vocal" || has("k-pop", "podcast", "r&b", "acoustic"))) {
+                o = o.copy(voxExcPct = if (has("podcast")) 15f else 20f); tags += "VOCAL EXCITER"
+            }
+            if (d.ensMixPct == 0f && has("anison", "k-pop", "r&b")) {
+                o = o.copy(ensMixPct = 18f, ensVoices = 6f, ensPitchCents = 12f, ensTimeMs = 22f, ensWidthPct = 70f); tags += "ENSEMBLE"
+            }
+            if (d.tapeMixPct == 0f && has("warm", "analog", "jazz", "lo-fi", "r&b")) {
+                o = o.copy(tapeMixPct = if (has("lo-fi")) 60f else 42f, tapeDrivePct = 30f, tapeWarmPct = 50f, tapeBumpDb = 1.5f, tapeToneHz = if (has("lo-fi")) 8000f else 12000f); tags += "TAPE"
+            }
+            if (d.msEnhancePct == 0f && (p.cat == "spatial" || has("cinema", "symphonic", "cathedral", "classical", "orchestra"))) {
+                o = o.copy(msEnhancePct = 25f, msMonoHz = 120f); tags += "M/S ENHANCE"
+            }
+            if (d.loudPct == 0f) when {
+                has("late night") -> { o = o.copy(loudPct = 70f, loudPhon = 55f); tags += "DYN LOUDNESS" }
+                has("loudness contour") -> { o = o.copy(loudPct = 65f, loudPhon = 60f); tags += "DYN LOUDNESS" }
+                has("commute") -> { o = o.copy(loudPct = 60f, loudPhon = 65f); tags += "DYN LOUDNESS" }
+                has("ear saver") -> { o = o.copy(loudPct = 50f, loudPhon = 65f); tags += "DYN LOUDNESS" }
+            }
+            if (!d.kickOn && has("hip-hop", "tactile kick", "clear bass", "edm", "electronic")) { o = o.copy(kickOn = true); tags += "KICK SIDECHAIN" }
+            if (!d.resoOn && has("ear saver", "smooth", "stapedius", "phone", "laptop")) { o = o.copy(resoOn = true, resoDepthDb = 4f); tags += "RESONANCE" }
+        }
+        if (tags.isEmpty()) return p
+        return p.copy(dsp = o, badge = (p.badge + " · +" + tags.joinToString(" +")).take(64))
+    }
+
     fun load(ctx: android.content.Context) {
-        loadWebPresets(ctx).takeIf { it.isNotEmpty() }?.let { ALL = it }
+        val builtin = ALL
+        val web = loadWebPresets(ctx)
+        if (web.isEmpty()) { ALL = builtin.map(::upgrade) + rackShowcase.filter { r -> builtin.none { it.name == r.name } }; return }
+        val names = web.map { it.name }.toSet()
+        // built-in presets that the web set does not have (e.g. "Full Bass · Clean Vocal") must not disappear
+        ALL = web.map(::upgrade) + (builtin + rackShowcase).filter { it.name !in names }.distinctBy { it.name }
     }
 }
