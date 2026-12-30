@@ -978,7 +978,9 @@ private fun DrawScope.drawDragonV2(rig: CreatureRigState) {
     val count = 30
     val rawPoints = List(count) { i ->
         val u = i.toFloat() / (count - 1).toFloat()
-        val wave = sin(u * 2.2f * PI.toFloat() - t * 1.9f) * (16f + bass * 5f)
+        val amp = 0.30f + 0.70f * (1f - u) * (1f - u * 0.35f)                 // head steady, tail whips
+        val wave = (sin(u * 2.2f * PI.toFloat() - t * 1.9f) * (16f + bass * 5f) +
+                    sin(u * 4.6f * PI.toFloat() - t * 2.9f + 1.3f) * (2.6f + bass * 2.2f) * (1f - u)) * amp
         val pFly = Offset(lerpF(-72f, 48f, u), wave * (1f - u * 0.16f) - 4f)
         val pStand = Offset(
             lerpF(-56f, 24f, u) + sin(u * 2.4f * PI.toFloat()) * 16f,
@@ -1104,6 +1106,16 @@ private fun DrawScope.drawDragonV2(rig: CreatureRigState) {
             drawLine(CreaturePalette.MistGray.copy(alpha = 0.65f), Offset(p.x + p.nx * p.radius * 0.16f, p.y + p.ny * p.radius * 0.16f), Offset(p.x + p.nx * p.radius, p.y + p.ny * p.radius), 0.9f)
         }
         drawDryBrushLines(rig, Offset(nodes[4].x, nodes[4].y), Offset(nodes[24].x, nodes[24].y), Offset(nodes[14].nx, nodes[14].ny), CreaturePalette.DeepInk, 3, 5f, 1.1f)
+        // tube shading: light ridge along the back, shadow along the underside -> reads as a round body
+        val ridge = Path(); val shade = Path()
+        for (i in nodes.indices) {
+            val p = nodes[i]
+            val rx = p.x - p.nx * p.radius * 0.52f; val ry = p.y - p.ny * p.radius * 0.52f
+            val sx = p.x + p.nx * p.radius * 0.62f; val sy = p.y + p.ny * p.radius * 0.62f
+            if (i == 0) { ridge.moveTo(rx, ry); shade.moveTo(sx, sy) } else { ridge.lineTo(rx, ry); shade.lineTo(sx, sy) }
+        }
+        drawPath(shade, Color.Black.copy(alpha = 0.22f), style = Stroke(5.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(ridge, Color.White.copy(alpha = 0.20f), style = Stroke(3.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
     drawPath(bodyPath, CreaturePalette.DeepInk.copy(alpha = 0.35f), style = Stroke(1.0f))
     drawGoldAccent(rig, bodyPath, 0.85f, 0.48f)
@@ -2050,25 +2062,81 @@ private fun DrawScope.drawOwlV2(rig: CreatureRigState) {
         }
     }
 
+    // chest: layered chevron feathers + soft belly highlight (reads as volume, not a flat card)
+    clipPath(torso) {
+        drawOval(CreaturePalette.PaleWash.copy(alpha = 0.55f), Offset(-bw * 0.55f, -bh * 0.1f), Size(bw * 1.1f, bh * 1.2f))
+        for (row in 0..4) {
+            val yy = -2f + row * 6.2f
+            val w = 11f - row * 0.9f
+            drawPath(Path().apply { moveTo(-w, yy - 2.4f); quadraticBezierTo(0f, yy + 4.2f, w, yy - 2.4f) }, CreaturePalette.InkCharcoal.copy(alpha = 0.30f), style = Stroke(1.1f, cap = StrokeCap.Round))
+        }
+    }
+    if (sitW > 0.3f && flyW < 0.4f) {
+        // perch branch under the talons
+        drawLine(Color(0xFF5B4636), Offset(-34f, 36f), Offset(34f, 34f), 4.2f, StrokeCap.Round)
+        drawLine(Color(0xFF8A6F55).copy(alpha = 0.6f), Offset(-30f, 34.6f), Offset(30f, 32.8f), 1.2f, StrokeCap.Round)
+    }
+
     val headY = lerpF(-20f, -13f, sleepW) - standW * 3f
-    val headTilt = rig.lookX * (22f * standW + 8f * sitW) + sin(t * 4.2f) * 18f * playW
+    val headTilt = rig.lookX * (14f * standW + 6f * sitW) + sin(t * 4.2f) * 14f * playW
+    // 3D head turn: the face slides across the skull and the far side foreshortens
+    val yaw = (rig.lookX * (0.55f + 0.25f * standW)).coerceIn(-0.8f, 0.8f)
+    val fx = yaw * 5.5f
     withTransform({ translate(0f, headY); rotate(headTilt, Offset.Zero) }) {
         drawResonanceRings(Offset(0f, 6f), callW, rig.smoothVocal, t, CreaturePalette.AmberIris, 38f)
         val tuftLift = lerpF(6f, 14f, standW) - sleepW * 5f + callW * 4f
-        for (s in listOf(-1f, 1f)) {
-            drawPath(Path().apply { moveTo(s * 6f, -6f); lineTo(s * 17f, -8f - tuftLift); lineTo(s * 14f, 2f); close() }, CreaturePalette.Vermilion)
+        val head = Path().apply {
+            moveTo(-17f, -3f)
+            lineTo(-15f + fx * 0.3f, -15f - tuftLift * 0.9f)
+            quadraticBezierTo(-9f, -14f, -6f, -12.5f)
+            quadraticBezierTo(0f, -15f, 6f, -12.5f)
+            quadraticBezierTo(9f, -14f, 15f + fx * 0.3f, -15f - tuftLift * 0.9f)
+            lineTo(17f, -3f)
+            cubicTo(19f, 7f, 10f, 14f, 0f, 14.5f)
+            cubicTo(-10f, 14f, -19f, 7f, -17f, -3f); close()
         }
-        drawOval(CreaturePalette.WarmCream, Offset(-16f, -14f), Size(32f, 26f))
-        val disc = Path().apply {
-            moveTo(0f, -8f); cubicTo(10f, -14f, 16f, -2f, 10f, 8f); cubicTo(5f, 12f, 0f, 10f, 0f, 8f)
-            cubicTo(0f, 10f, -5f, 12f, -10f, 8f); cubicTo(-16f, -2f, -10f, -14f, 0f, -8f); close()
+        drawPath(head, Brush.radialGradient(listOf(CreaturePalette.IvoryCream, CreaturePalette.WarmCream, CreaturePalette.MistGray), center = Offset(-4f + fx, -6f), radius = 26f))
+        drawPath(head, CreaturePalette.InkCharcoal.copy(alpha = 0.28f), style = Stroke(1.0f, join = StrokeJoin.Round))
+        for (sd in listOf(-1f, 1f)) {
+            // ear-tuft feather stripes in vermilion
+            drawLine(CreaturePalette.Vermilion, Offset(sd * 13f + fx * 0.3f, -13f - tuftLift * 0.7f), Offset(sd * 10f, -5f), 1.6f, StrokeCap.Round)
+            drawLine(CreaturePalette.InkCharcoal.copy(alpha = 0.6f), Offset(sd * 11f + fx * 0.3f, -12f - tuftLift * 0.5f), Offset(sd * 8.5f, -6f), 1.1f, StrokeCap.Round)
         }
-        drawPath(disc, CreaturePalette.IvoryCream)
-        drawPath(disc, CreaturePalette.MistGray.copy(alpha = 0.55f), style = Stroke(1.0f))
-        drawExpressiveEye(Offset(-6.5f, 0f), 4.9f, 4.5f, rig.blinkAmount, sleepW, rig.lookX, rig.lookY, rig.pupilScale, irisColor = CreaturePalette.AmberIris)
-        drawExpressiveEye(Offset(6.5f, 0f), 4.9f, 4.5f, rig.blinkAmount, sleepW, rig.lookX, rig.lookY, rig.pupilScale, irisColor = CreaturePalette.AmberIris)
-        val beakDrop = callW * 3.5f
-        drawPath(Path().apply { moveTo(0f, 2f); lineTo(-3.4f, 7.5f + beakDrop); lineTo(3.4f, 7.5f + beakDrop); close() }, CreaturePalette.Vermilion)
+        // twin facial discs with concentric feather rings
+        for (sd in listOf(-1f, 1f)) {
+            val near = 1f + yaw * sd * 0.14f          // the side facing us is bigger
+            val cx = sd * 7.4f * (1f - yaw * sd * 0.10f) + fx
+            val dr = 10.6f * near
+            drawCircle(CreaturePalette.IvoryCream, dr, Offset(cx, 0.5f))
+            drawCircle(CreaturePalette.MistGray.copy(alpha = 0.70f), dr, Offset(cx, 0.5f), style = Stroke(1.1f))
+            drawCircle(CreaturePalette.MistGray.copy(alpha = 0.40f), dr * 0.74f, Offset(cx, 0.5f), style = Stroke(0.8f))
+            for (k in 0 until 14) {
+                val a = k * (2f * PI.toFloat() / 14f)
+                drawLine(CreaturePalette.MistGray.copy(alpha = 0.5f), Offset(cx + cos(a) * dr * 0.78f, 0.5f + sin(a) * dr * 0.78f), Offset(cx + cos(a) * dr * 0.98f, 0.5f + sin(a) * dr * 0.98f), 0.8f, StrokeCap.Round)
+            }
+        }
+        // stern brow feathers (relax when sleeping)
+        val browUp = 1f - sleepW * 0.7f
+        for (sd in listOf(-1f, 1f)) {
+            drawPath(Path().apply {
+                moveTo(fx * 0.6f, -5f); lineTo(sd * 15f + fx, -10.5f * browUp - 1f); lineTo(sd * 12f + fx, -4.5f); lineTo(fx * 0.6f, -1f); close()
+            }, CreaturePalette.InkCharcoal.copy(alpha = 0.70f))
+        }
+        // big amber eyes with dark rims
+        for (sd in listOf(-1f, 1f)) {
+            val near = 1f + yaw * sd * 0.14f
+            val ex = sd * 7.4f * (1f - yaw * sd * 0.10f) + fx
+            drawCircle(CreaturePalette.InkCharcoal.copy(alpha = 0.85f), 6.7f * near, Offset(ex, 1f))
+            drawExpressiveEye(Offset(ex, 1f), 5.5f * near, 5.2f * near, rig.blinkAmount, sleepW, rig.lookX, rig.lookY, rig.pupilScale, irisColor = CreaturePalette.AmberIris)
+        }
+        // small hooked beak
+        val bd = callW * 3.2f
+        val bx = fx * 1.25f
+        drawPath(Path().apply {
+            moveTo(bx, -1.8f); cubicTo(bx + 3.4f, 0.8f, bx + 2.8f, 5.4f + bd, bx, 8.6f + bd)
+            cubicTo(bx - 2.8f, 5.4f + bd, bx - 3.4f, 0.8f, bx, -1.8f); close()
+        }, Brush.verticalGradient(listOf(CreaturePalette.SoftVermilion, CreaturePalette.Vermilion), startY = -2f, endY = 9f))
+        drawLine(CreaturePalette.InkCharcoal.copy(alpha = 0.6f), Offset(bx, 1.5f), Offset(bx, 6.5f + bd), 0.8f, StrokeCap.Round)
     }
 }
 

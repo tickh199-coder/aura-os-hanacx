@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -563,14 +564,39 @@ internal fun DrawScope.drawJpCreature(
     val flip = if (symmetric) 1f else kotlin.math.tanh(cs * 3.2f)
     val pitch = atan2(sin(angle), abs(cs)) * 180f / PI.toFloat()
     val rot = when (id) { "dragon", "koi", "whale", "phoenix" -> pitch * 0.45f; "hummingbird", "butterfly" -> pitch * 0.25f; else -> 0f } * (if (flip < 0f) -1f else 1f)
-    if (!lightSkin) {
-        // ink on a dark skin: a soft washi-paper halo so the dark brush strokes stay readable
-        val r = u * 2.1f
-        drawCircle(Brush.radialGradient(listOf(Color(0xFFF3EBDD).copy(alpha = 0.30f), Color(0xFFF3EBDD).copy(alpha = 0.10f), Color.Transparent), center = Offset(x, y), radius = r), r, Offset(x, y))
+    val r = u * 58f
+    // soft contact / depth shadow under the animal
+    withTransform({ translate(x + r * 0.12f, y + r * 0.82f); scale(1f, 0.26f, Offset.Zero) }) {
+        drawCircle(Brush.radialGradient(listOf(Color.Black.copy(alpha = if (lightSkin) 0.20f else 0.30f), Color.Transparent), center = Offset.Zero, radius = r * 0.85f), r * 0.85f, Offset.Zero)
     }
-    withTransform({ translate(x, y); scale(if (abs(flip) < 0.06f) 0.06f else flip, 1f, Offset.Zero) }) {
+    // true yaw turn: the body never collapses to a flat line - it rotates to at most ~68 deg, with perspective, then swings round
+    val yawM = androidx.compose.ui.graphics.Matrix()
+    val mag = abs(flip).coerceIn(0f, 1f)
+    val theta = (Math.toDegrees(kotlin.math.acos(mag).toDouble()).toFloat()).coerceAtMost(68f)
+    val sgn = if (flip < 0f) -1f else 1f
+    if (!symmetric) {
+        yawM[3, 0] = 0.0016f * sgn * (theta / 68f) / u.coerceAtLeast(0.5f) * 3f
+        yawM.rotateY(theta * sgn)
+        yawM.scale(sgn, 1f, 1f)
+    }
+    drawIntoCanvas { cv ->
+        cv.saveLayer(androidx.compose.ui.geometry.Rect(x - r * 1.5f, y - r * 1.3f, x + r * 1.5f, y + r * 1.3f), androidx.compose.ui.graphics.Paint())
+    }
+    withTransform({
+        translate(x, y)
+        if (!symmetric) transform(yawM)
+    }) {
         drawJapaneseCreature(rig, Offset.Zero, u * 0.62f, rot)
     }
+    // volume lighting clipped to the silhouette (SrcAtop): key light top-left, shade bottom-right, cool rim
+    drawCircle(
+        Brush.radialGradient(
+            0f to Color.White.copy(alpha = 0.26f), 0.45f to Color.Transparent, 0.85f to Color.Black.copy(alpha = 0.16f), 1f to Color.Black.copy(alpha = 0.30f),
+            center = Offset(x - r * 0.35f, y - r * 0.42f), radius = r * 1.35f
+        ),
+        r * 1.5f, Offset(x, y), blendMode = androidx.compose.ui.graphics.BlendMode.SrcAtop
+    )
+    drawIntoCanvas { it.restore() }
     drawLifeSparkles(id, x, y, c1, c2, t, sub, u)
 }
 
