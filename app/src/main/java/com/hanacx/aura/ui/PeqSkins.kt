@@ -179,6 +179,7 @@ class PeqScene {
             a.posture = jt.defaultPosture; a.postureT = 7f
         }
         a.postureT -= dt
+        if (sub < 0.15f && aBass < 0.15f && (a.posture == com.hanacx.aura.creatures.CreaturePosture.LEAP_ACTION || a.posture == com.hanacx.aura.creatures.CreaturePosture.CALL_RESONATE)) a.postureT = minOf(a.postureT, 0.5f)
         if (a.postureT <= 0f) {
             val h = abs(sin(time * 12.9898f + (if (a.primary) 1f else 7f)) * 43758.547f) % 1f
             val loud = sub > 0.5f
@@ -192,6 +193,11 @@ class PeqScene {
         // resting animals stay where they are instead of orbiting the graph
         if (a.posture == com.hanacx.aura.creatures.CreaturePosture.SIT || a.posture == com.hanacx.aura.creatures.CreaturePosture.LIE_SLEEP) {
             val k = kotlin.math.exp(-dt * 2.5f); a.vx *= k; a.vy *= k
+            // settle onto the EQ curve like a cat on a ledge (only for ground-dwelling kinds)
+            if (a.type == "cat" || a.type == "fox" || a.type == "owl" || a.type == "turtle") {
+                val ty = curveY(a.x.coerceIn(0f, w)) - dens * 9f
+                a.y += (ty - a.y) * (1f - kotlin.math.exp(-dt * 1.6f))
+            }
         }
         val audio = com.hanacx.aura.creatures.CreatureAudioInput(
             bass = max(sub, aBass), mid = max(0.2f, aMid), high = max(0.1f, aHigh),
