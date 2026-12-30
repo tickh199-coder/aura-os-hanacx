@@ -555,7 +555,7 @@ internal fun jpStyleOf(i: Int) = when (i) {
 /** Draws the rig-based Japanese creature at (x, y), turning smoothly to face its direction of travel. */
 internal fun DrawScope.drawJpCreature(
     id: String, rig: com.hanacx.aura.creatures.CreatureRigState, x: Float, y: Float, angle: Float,
-    c1: Color, c2: Color, t: Float, sub: Float, u: Float
+    c1: Color, c2: Color, t: Float, sub: Float, u: Float, lightSkin: Boolean = true
 ) {
     drawLifeAura(id, x, y, c1, c2, t, sub, u)
     val cs = cos(angle)
@@ -563,6 +563,11 @@ internal fun DrawScope.drawJpCreature(
     val flip = if (symmetric) 1f else kotlin.math.tanh(cs * 3.2f)
     val pitch = atan2(sin(angle), abs(cs)) * 180f / PI.toFloat()
     val rot = when (id) { "dragon", "koi", "whale", "phoenix" -> pitch * 0.45f; "hummingbird", "butterfly" -> pitch * 0.25f; else -> 0f } * (if (flip < 0f) -1f else 1f)
+    if (!lightSkin) {
+        // ink on a dark skin: a soft washi-paper halo so the dark brush strokes stay readable
+        val r = u * 2.1f
+        drawCircle(Brush.radialGradient(listOf(Color(0xFFF3EBDD).copy(alpha = 0.30f), Color(0xFFF3EBDD).copy(alpha = 0.10f), Color.Transparent), center = Offset(x, y), radius = r), r, Offset(x, y))
+    }
     withTransform({ translate(x, y); scale(if (abs(flip) < 0.06f) 0.06f else flip, 1f, Offset.Zero) }) {
         drawJapaneseCreature(rig, Offset.Zero, u * 0.62f, rot)
     }

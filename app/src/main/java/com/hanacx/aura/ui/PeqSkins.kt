@@ -111,6 +111,18 @@ class PeqScene {
     private val a1 = Agent(true, "dragon"); private val a2 = Agent(false, "lantern")
     var time = 0f
     var sub = 0.25f
+    var aBass = 0f; var aMid = 0f; var aHigh = 0f; var aVocal = 0f; var aBeat = 0f
+    private var bassSlow = 0f
+    /** Real spectrum bands (0..1) for the creature rigs; beat = bass onset above its slow average. */
+    fun feedAudio(bass: Float, mid: Float, high: Float, vocal: Float) {
+        aBass += (bass.coerceIn(0f, 1f) - aBass) * 0.35f
+        aMid += (mid.coerceIn(0f, 1f) - aMid) * 0.25f
+        aHigh += (high.coerceIn(0f, 1f) - aHigh) * 0.25f
+        aVocal += ((vocal - 0.6f * mid).coerceIn(0f, 1f) * 1.6f - aVocal) * 0.2f
+        val on = (aBass - bassSlow - 0.04f) * 5f
+        aBeat = maxOf(aBeat * 0.9f, on.coerceIn(0f, 1f))
+        bassSlow += (aBass - bassSlow) * 0.03f
+    }
     /** Screen density, remembered from the last draw so the spine length can be sized in dp. */
     private var dens = 3f
     var w = 1f; var h = 1f
@@ -182,8 +194,8 @@ class PeqScene {
             val k = kotlin.math.exp(-dt * 2.5f); a.vx *= k; a.vy *= k
         }
         val audio = com.hanacx.aura.creatures.CreatureAudioInput(
-            bass = sub, mid = 0.3f + 0.45f * sub, high = 0.2f + 0.3f * sub,
-            beatPulse = max(0f, (sub - 0.45f) * 1.8f).coerceAtMost(1f), vocal = 0f
+            bass = max(sub, aBass), mid = max(0.2f, aMid), high = max(0.1f, aHigh),
+            beatPulse = aBeat, vocal = aVocal
         )
         rig.step(dt, a.posture, audio, jt, jpStyleOf(PeqLook.creatureStyle))
     }
@@ -287,7 +299,7 @@ class PeqScene {
         dens = density
         val rig = a.rig
         if (rig != null && rig.currentType == jpTypeOf(a.type)) {
-            drawJpCreature(a.type, rig, a.x, a.y, a.angle, skin.colA1, skin.colA2, time, sub, density)
+            drawJpCreature(a.type, rig, a.x, a.y, a.angle, skin.colA1, skin.colA2, time, sub, density, skin.light)
             return
         }
         drawCreature(a.type, a.x, a.y, a.angle, a.sx, a.sy, skin.colA1, skin.colA2, time, sub, density)

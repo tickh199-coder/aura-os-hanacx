@@ -322,6 +322,11 @@ fun InteractivePeqCanvas(
             var bsum = 0f
             for (i in 0 until min(8, spectrum64.size)) bsum += spectrum64[i]
             scene.sub += ((bsum / 8f - 0.3f).coerceIn(0f, 1f) - scene.sub) * 0.15f
+            run {
+                val sp = spectrum64
+                fun band(lo: Int, hi: Int): Float { var t = 0f; var n = 0; for (i in lo until min(hi, sp.size)) { t += sp[i]; n++ }; return if (n > 0) t / n else 0f }
+                scene.feedAudio(band(0, 11), band(22, 41), band(41, 64), band(26, 44))
+            }
             scene.w = size.width; scene.h = size.height
             drawSkinBackdrop(scene, skin, skinShader, PeqLook.oled, PeqSkins.effAtmos(skin), PeqLook.tension, PeqLook.gpuWater)
         }
