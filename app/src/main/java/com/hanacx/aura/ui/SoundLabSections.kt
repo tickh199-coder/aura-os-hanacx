@@ -96,7 +96,7 @@ fun SoundLabScreen(
             )
         }
 
-        if (lockReason != null || telemetry.faultBypass) item {
+        if (lockReason != null) item {
             val warn = Color(0xFFF59E0B)
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(warn.copy(alpha = 0.14f))
@@ -105,7 +105,7 @@ fun SoundLabScreen(
             ) {
                 Icon(Icons.Rounded.Warning, null, tint = warn, modifier = Modifier.size(22.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(lockReason ?: "DSP เกิดข้อผิดพลาด ถูกข้ามอัตโนมัติเพื่อความปลอดภัย", color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(lockReason.orEmpty(), color = tokens.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     if (lockReason != null) Text("การ์ดด้านล่างถูกหรี่และล็อกไว้ ปลดล็อกได้ด้วยปุ่มขวา", color = tokens.textMuted, fontSize = 10.sp)
                 }
                 if (lockReason != null) SmallActionPill(if (directOn) "ปิด Direct" else "เปิด DSP", warn, Color.Black, Modifier) {
@@ -156,8 +156,6 @@ fun SoundLabScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when (mode) {
                         LabMode.QUICK -> {
-                            // Same order as the web build: Neural Insight, True PEQ graph, VU + A/B, Presets, 4 knobs
-                            NeuralInsightCard(dsp, spectrum64, isPlaying, tokens, alpha, onUpdateDsp)
 
                             AnalyzerContainerCard(
                                 dsp = dsp,
@@ -989,7 +987,7 @@ private fun BassCommandCard(dsp: DspConfig, telemetry: EngineTelemetry, spectrum
     // rough low-end boost the chain adds (dB): shelf + multiband low + sub focus + harmonic/virtual bass
     val budget = maxOf(0f, dsp.bassDb) + maxOf(0f, dsp.mbLowDb) * dsp.mbPct / 100f + dsp.subFocusPct * 0.05f + dsp.bassEnhancePct * 0.03f + dsp.vbassPct * 0.02f
     val limit = 9f
-    val hot = budget > limit || telemetry.truePeakDb > -0.3f
+    val hot = budget > limit
     fun apply(name: String, k: Float) {
         val d = dsp
         upd(when (name) {
@@ -1013,7 +1011,6 @@ private fun BassCommandCard(dsp: DspConfig, telemetry: EngineTelemetry, spectrum
                 Text(if (locked) "ล็อก" else "ปลดล็อก", color = if (locked) Color.Black else tokens.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }) {
-        if (locked) Text("ล็อกอยู่ — สไลเดอร์และปุ่มในหน้านี้ถูกกันไม่ให้เผลอแตะ กดปุ่มกุญแจเพื่อปลดล็อก", color = Color(0xFFF59E0B), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         listOf("SUB < 60 Hz" to sub, "BASS 60–250 Hz" to bass).forEach { (lbl, v) ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(lbl, color = tokens.textMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp, modifier = Modifier.width(96.dp))
@@ -1027,15 +1024,9 @@ private fun BassCommandCard(dsp: DspConfig, telemetry: EngineTelemetry, spectrum
             Box(Modifier.weight(1f).height(7.dp).clip(CircleShape).background(tokens.strong.copy(alpha = 0.5f))) {
                 Box(Modifier.fillMaxWidth((budget / 14f).coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape).background(if (hot) Color(0xFFE5484D) else Color(0xFF34D399)))
             }
-            Text("+${"%.1f".format(budget)} dB", color = if (hot) Color(0xFFE5484D) else tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-        }
-        if (hot) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                if (budget > limit) "เบสรวมยกเกิน ~${limit.toInt()} dB เสี่ยงแตกและลิมิตเตอร์ทำงานหนัก" else "พีคใกล้ 0 dBTP — เสี่ยงแตก",
-                color = Color(0xFFE5484D), fontSize = 11.sp, modifier = Modifier.weight(1f)
-            )
-            SmallActionPill("Auto-safe", Color(0xFFE5484D), Color.White, Modifier) {
-                val f = (limit - 1f) / maxOf(budget, 0.1f)
+            Text("+${"%.1f".format(budget)} dB", color = if (hot) Color(0xFFE5484D) else tokens.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(56.dp))
+            SmallActionPill("Auto-safe", tokens.accent, tokens.accentFg, Modifier) {
+                val f = if (budget > limit - 1f) (limit - 1f) / maxOf(budget, 0.1f) else 1f
                 upd(dsp.copy(bassDb = dsp.bassDb * f, mbLowDb = dsp.mbLowDb * f, subFocusPct = dsp.subFocusPct * f, bassEnhancePct = dsp.bassEnhancePct * f, vbassPct = dsp.vbassPct * f))
             }
         }
