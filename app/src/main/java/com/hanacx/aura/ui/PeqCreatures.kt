@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
+import com.hanacx.aura.creatures.drawJapaneseCreature
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -529,6 +530,45 @@ private fun DrawScope.drawLantern(c1: Color, c2: Color, t: Float, sub: Float) {
  * @param sx,sy spine of the agent, index 0 = head
  * @param seg   current spine segment length in px (used to size spine creatures)
  */
+internal fun jpTypeOf(id: String): com.hanacx.aura.creatures.CreatureType? = when (id) {
+    "dragon" -> com.hanacx.aura.creatures.CreatureType.DRAGON
+    "hummingbird" -> com.hanacx.aura.creatures.CreatureType.HUMMINGBIRD
+    "fox" -> com.hanacx.aura.creatures.CreatureType.KITSUNE
+    "whale" -> com.hanacx.aura.creatures.CreatureType.WHALE
+    "jellyfish" -> com.hanacx.aura.creatures.CreatureType.JELLYFISH
+    "koi" -> com.hanacx.aura.creatures.CreatureType.KOI
+    "phoenix" -> com.hanacx.aura.creatures.CreatureType.PHOENIX
+    "cat" -> com.hanacx.aura.creatures.CreatureType.CAT
+    "butterfly" -> com.hanacx.aura.creatures.CreatureType.BUTTERFLY
+    "owl" -> com.hanacx.aura.creatures.CreatureType.OWL
+    "turtle" -> com.hanacx.aura.creatures.CreatureType.TURTLE
+    "lantern" -> com.hanacx.aura.creatures.CreatureType.LANTERNS
+    else -> null
+}
+
+internal fun jpStyleOf(i: Int) = when (i) {
+    1 -> com.hanacx.aura.creatures.CreatureSurfaceStyle.SUMI_E_INK
+    2 -> com.hanacx.aura.creatures.CreatureSurfaceStyle.MAKI_E_GOLD
+    else -> com.hanacx.aura.creatures.CreatureSurfaceStyle.WASHI_MINIMAL
+}
+
+/** Draws the rig-based Japanese creature at (x, y), turning smoothly to face its direction of travel. */
+internal fun DrawScope.drawJpCreature(
+    id: String, rig: com.hanacx.aura.creatures.CreatureRigState, x: Float, y: Float, angle: Float,
+    c1: Color, c2: Color, t: Float, sub: Float, u: Float
+) {
+    drawLifeAura(id, x, y, c1, c2, t, sub, u)
+    val cs = cos(angle)
+    val symmetric = id == "jellyfish" || id == "lantern"
+    val flip = if (symmetric) 1f else kotlin.math.tanh(cs * 3.2f)
+    val pitch = atan2(sin(angle), abs(cs)) * 180f / PI.toFloat()
+    val rot = when (id) { "dragon", "koi", "whale", "phoenix" -> pitch * 0.45f; "hummingbird", "butterfly" -> pitch * 0.25f; else -> 0f } * (if (flip < 0f) -1f else 1f)
+    withTransform({ translate(x, y); scale(if (abs(flip) < 0.06f) 0.06f else flip, 1f, Offset.Zero) }) {
+        drawJapaneseCreature(rig, Offset.Zero, u * 0.62f, rot)
+    }
+    drawLifeSparkles(id, x, y, c1, c2, t, sub, u)
+}
+
 internal fun DrawScope.drawCreature(
     type: String, x: Float, y: Float, angle: Float, sx: FloatArray, sy: FloatArray,
     c1: Color, c2: Color, t: Float, sub: Float, u: Float

@@ -96,6 +96,10 @@ private class Agent(val primary: Boolean, var type: String) {
     var actTimer = 4f
     val sx = FloatArray(18); val sy = FloatArray(18)
     var init = false
+    // rig-based Japanese creature (null until the first step)
+    var rig: com.hanacx.aura.creatures.CreatureRigState? = null
+    var posture = com.hanacx.aura.creatures.CreaturePosture.IDLE
+    var postureT = 0f
 }
 
 /** Mutable animation state shared by the backdrop, atmosphere and creatures (advanced once per frame, not per draw). */
@@ -153,6 +157,37 @@ class PeqScene {
     /** Spine segment length in px: koi ~60 dp long, dragon ~80 dp, whale ~100 dp, phoenix trail ~70 dp. */
     private fun segLen(type: String) = dens * when (type) { "whale" -> 4.2f; "dragon" -> 4.6f; "koi" -> 3.5f; "phoenix" -> 4.0f; else -> 2.0f }
 
+    /** Chooses a behaviour (fly, sit, sleep, call...) every few seconds and advances the creature rig with the music. */
+    private fun stepRig(a: Agent, dt: Float) {
+        val jt = if (PeqLook.jpCreatures) jpTypeOf(a.type) else null
+        if (jt == null) { a.rig = null; return }
+        var rig = a.rig
+        if (rig == null || rig.currentType != jt) {
+            rig = com.hanacx.aura.creatures.CreatureRigState(jt, jpStyleOf(PeqLook.creatureStyle)); a.rig = rig
+            a.posture = jt.defaultPosture; a.postureT = 7f
+        }
+        a.postureT -= dt
+        if (a.postureT <= 0f) {
+            val h = abs(sin(time * 12.9898f + (if (a.primary) 1f else 7f)) * 43758.547f) % 1f
+            val loud = sub > 0.5f
+            val opts = jt.supportedPostures.filter { p ->
+                (p != com.hanacx.aura.creatures.CreaturePosture.LEAP_ACTION && p != com.hanacx.aura.creatures.CreaturePosture.CALL_RESONATE) || loud
+            }
+            val pick = if (h < 0.55f || opts.isEmpty()) jt.defaultPosture else opts[((h - 0.55f) / 0.45f * opts.size).toInt().coerceIn(0, opts.lastIndex)]
+            a.posture = pick
+            a.postureT = if (pick == com.hanacx.aura.creatures.CreaturePosture.SIT || pick == com.hanacx.aura.creatures.CreaturePosture.LIE_SLEEP) 6f + h * 4f else 8f + h * 8f
+        }
+        // resting animals stay where they are instead of orbiting the graph
+        if (a.posture == com.hanacx.aura.creatures.CreaturePosture.SIT || a.posture == com.hanacx.aura.creatures.CreaturePosture.LIE_SLEEP) {
+            val k = kotlin.math.exp(-dt * 2.5f); a.vx *= k; a.vy *= k
+        }
+        val audio = com.hanacx.aura.creatures.CreatureAudioInput(
+            bass = sub, mid = 0.3f + 0.45f * sub, high = 0.2f + 0.3f * sub,
+            beatPulse = max(0f, (sub - 0.45f) * 1.8f).coerceAtMost(1f), vocal = 0f
+        )
+        rig.step(dt, a.posture, audio, jt, jpStyleOf(PeqLook.creatureStyle))
+    }
+
     private fun stepAgent(a: Agent, dt: Float, speed: Float) {
         if (!a.init) {
             a.x = w * (if (a.primary) 0.42f else 0.72f); a.y = h * 0.4f
@@ -173,6 +208,7 @@ class PeqScene {
         var diff = ((target - a.angle + PI.toFloat() * 3f) % (PI.toFloat() * 2f)) - PI.toFloat()
         if (diff.isNaN()) diff = 0f
         a.angle += diff * min(1f, dt * 6f)
+        stepRig(a, dt)
         a.sx[0] = a.x; a.sy[0] = a.y
         val seg = segLen(a.type)
         for (i in 1 until 18) {
@@ -249,6 +285,11 @@ class PeqScene {
     private fun DrawScope.drawAgent(a: Agent, skin: PeqSkin) {
         if (!a.init) return
         dens = density
+        val rig = a.rig
+        if (rig != null && rig.currentType == jpTypeOf(a.type)) {
+            drawJpCreature(a.type, rig, a.x, a.y, a.angle, skin.colA1, skin.colA2, time, sub, density)
+            return
+        }
         drawCreature(a.type, a.x, a.y, a.angle, a.sx, a.sy, skin.colA1, skin.colA2, time, sub, density)
     }
 }

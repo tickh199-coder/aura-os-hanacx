@@ -510,6 +510,8 @@ private fun PeqSkinSettings(tokens: AuraThemeTokens) {
         SwitchRow("ฉากพื้นหลัง/พื้น", "ภูเขา ป่า เมือง พื้นสะท้อน แสงลอด ตามแต่ละสกิน", PeqLook.scenery, tokens) { PeqLook.scenery = it; save() }
         SwitchRow("สัตว์ในกราฟ", "สัตว์ลอยตามเส้น EQ และขยับตามเบส", PeqLook.creatures, tokens) { PeqLook.creatures = it; save() }
         if (PeqLook.creatures) {
+            SwitchRow("สัตว์สไตล์ญี่ปุ่น (วอชิ/หมึก)", "ชุดใหม่ 12 ตัว เปลี่ยนท่าเองตามเพลง: บิน นั่ง นอน ร้อง กระโจน", PeqLook.jpCreatures, tokens) { PeqLook.jpCreatures = it; save() }
+            if (PeqLook.jpCreatures) PeqChips(listOf("0" to "เรียบมินิมอล", "1" to "หมึกพู่กัน", "2" to "ลายทองคำเปลว"), { it == PeqLook.creatureStyle.toString() }, tokens) { PeqLook.creatureStyle = it.toInt(); save() }
             Text("สัตว์หลัก", color = tokens.textMuted, fontSize = 11.sp)
             PeqChips(listOf("" to "ตามสกิน") + PeqSkins.creatures, { it == PeqLook.c1 }, tokens) { PeqLook.c1 = it; save() }
             SwitchRow("สัตว์คู่หู", null, PeqLook.companion, tokens) { PeqLook.companion = it; save() }

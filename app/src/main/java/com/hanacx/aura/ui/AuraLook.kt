@@ -126,6 +126,10 @@ object PeqLook {
     var grGuardOn by mutableStateOf(true)
     /** Bass & Dynamics page: values locked against accidental changes */
     var dynLocked by mutableStateOf(false)
+    /** Japanese washi / sumi-e creature set (rig-based, posture-aware); false = the older vector animals */
+    var jpCreatures by mutableStateOf(true)
+    /** 0 = washi minimal, 1 = sumi-e ink, 2 = maki-e gold */
+    var creatureStyle by mutableStateOf(0)
 
     fun load(c: Context) {
         val p = c.getSharedPreferences(P, Context.MODE_PRIVATE)
@@ -137,14 +141,14 @@ object PeqLook {
         creatures = p.getBoolean("cr", true); companion = p.getBoolean("co", true)
         speed = p.getFloat("sp", 1f).coerceIn(0.3f, 2f); tension = p.getFloat("te", 0.85f).coerceIn(0f, 1f); bloom = p.getFloat("bl", 0.7f).coerceIn(0f, 1f)
         oled = p.getBoolean("ol", false); gpuWater = p.getBoolean("gw", true); scenery = p.getBoolean("sc", true)
-        phaseOn = p.getBoolean("ph", false); dynOn = p.getBoolean("dy", true); resOn = p.getBoolean("rz", true); grGuardOn = p.getBoolean("gg", true); dynLocked = p.getBoolean("dl", false)
+        phaseOn = p.getBoolean("ph", false); dynOn = p.getBoolean("dy", true); resOn = p.getBoolean("rz", true); grGuardOn = p.getBoolean("gg", true); dynLocked = p.getBoolean("dl", false); jpCreatures = p.getBoolean("jp", true); creatureStyle = p.getInt("cst", 0).coerceIn(0, 2)
     }
     fun save(c: Context) {
         c.getSharedPreferences(P, Context.MODE_PRIVATE).edit().putBoolean("di", distill).putBoolean("re", showReal)
             .putFloat("dt", distillTol).putFloat("rs", realSpeed).putString("sk", skin).putString("cs", curveStyle)
             .putString("c1", c1).putString("c2", c2).putString("at", atmos).putBoolean("cr", creatures).putBoolean("co", companion)
             .putFloat("sp", speed).putFloat("te", tension).putFloat("bl", bloom).putBoolean("ol", oled).putBoolean("gw", gpuWater).putBoolean("sc", scenery)
-            .putBoolean("ph", phaseOn).putBoolean("dy", dynOn).putBoolean("rz", resOn).putBoolean("gg", grGuardOn).putBoolean("dl", dynLocked).apply()
+            .putBoolean("ph", phaseOn).putBoolean("dy", dynOn).putBoolean("rz", resOn).putBoolean("gg", grGuardOn).putBoolean("dl", dynLocked).putBoolean("jp", jpCreatures).putInt("cst", creatureStyle).apply()
     }
     fun reset(c: Context) {
         distill = false; showReal = false; distillTol = 2f; realSpeed = 0.5f; skin = "classic"; curveStyle = ""; c1 = ""; c2 = ""; atmos = ""
