@@ -123,7 +123,9 @@ fun AuraRootApp(hwSr: Int = 48000) {
     val appLanguage = I18n.lang
     val i18nCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
 
-    val coverArt = TrackArt.get(TrackArt.current)
+    var radioArt by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(TrackArt.current) { TrackArt.current?.let { TrackArt.ensure(i18nCtx, it); TrackArt.ensureThumb(i18nCtx, it) } }
+    val coverArt = radioArt ?: TrackArt.get(TrackArt.current)
     val coverPal = rememberCoverPalette(coverArt, Color.Unspecified)
     val effAccent = if (AuraLook.coverAccent && coverArt != null && coverPal[0] != Color.Unspecified) coverPal[0] else customAccent
     val tokens = rememberAnimatedThemeTokens(themeId, effAccent)
@@ -166,6 +168,8 @@ fun AuraRootApp(hwSr: Int = 48000) {
             var tracks by remember { mutableStateOf(LibraryStore.load(ctx)) }
             var activeIdx by remember { mutableIntStateOf(-1) }
             var activeRadio by remember { mutableStateOf<WebStation?>(null) }
+            val radioLogoNow = rememberRadioLogo(activeRadio?.icon, activeRadio?.url ?: "")
+            LaunchedEffect(radioLogoNow, activeRadio) { radioArt = if (activeRadio != null) radioLogoNow else null }
             var playToken by remember { mutableIntStateOf(0) }
 
             var isPlaying by remember { mutableStateOf(false) }

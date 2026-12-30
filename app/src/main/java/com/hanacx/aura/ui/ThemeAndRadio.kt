@@ -92,12 +92,48 @@ object TrackArt {
     /** The track currently playing (set by the player); AuraCover shows its embedded picture first. */
     var current by mutableStateOf<Uri?>(null)
 
-    fun get(uri: Uri?): ImageBitmap? = uri?.let { art[it.toString()] }
+    fun get(uri: Uri?): ImageBitmap? = uri?.let { art[it.toString()] ?: thumbs[it.toString()] }
 
     // ---- list thumbnails: small, disk-cached, loaded by a few workers so the library scrolls without waiting on big FLAC/DSF files
     private val thumbs = mutableStateMapOf<String, ImageBitmap>()
     private val thumbMiss = HashSet<String>()
     private val gate = kotlinx.coroutines.sync.Semaphore(3)
+
+
+    /** Cover bytes for a track: embedded picture (platform, then our own parser), the provider's thumbnail, then cover.jpg / folder.jpg next to the file. */
+    private fun readCoverBytes(ctx: Context, uri: Uri): ByteArray? {
+        runCatching {
+            val r = android.media.MediaMetadataRetriever()
+            try { r.setDataSource(ctx, uri); r.embeddedPicture } finally { runCatching { r.release() } }
+        }.getOrNull()?.let { return it }
+        runCatching { com.hanacx.aura.audio.EmbeddedTags.read(ctx, uri)?.cover }.getOrNull()?.let { return it }
+        if (android.os.Build.VERSION.SDK_INT >= 29) runCatching {
+            val bm = ctx.contentResolver.loadThumbnail(uri, android.util.Size(512, 512), null)
+            val o = java.io.ByteArrayOutputStream(); bm.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, o); o.toByteArray()
+        }.getOrNull()?.let { return it }
+        return runCatching {
+            val docId = android.provider.DocumentsContract.getDocumentId(uri)
+            val treeId = android.provider.DocumentsContract.getTreeDocumentId(uri)
+            val parent = docId.substringBeforeLast('/', "")
+            if (parent.isEmpty()) return@runCatching null
+            val tree = android.provider.DocumentsContract.buildTreeDocumentUri(uri.authority, treeId)
+            val kids = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent)
+            val want = listOf("cover", "folder", "front", "albumart", "album", "artwork", "thumb")
+            var best: String? = null; var bestRank = 99
+            ctx.contentResolver.query(kids, arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val n = c.getString(1).lowercase()
+                    if (!(n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".png") || n.endsWith(".webp"))) continue
+                    val base = n.substringBeforeLast('.')
+                    val rk = want.indexOfFirst { base == it || base.startsWith(it) }.let { if (it < 0) 50 else it }
+                    if (rk < bestRank) { bestRank = rk; best = c.getString(0) }
+                }
+            }
+            best?.let { id ->
+                ctx.contentResolver.openInputStream(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id))?.use { it.readBytes() }
+            }
+        }.getOrNull()
+    }
 
     fun thumb(uri: Uri?): ImageBitmap? = uri?.let { thumbs[it.toString()] ?: art[it.toString()] }
 
@@ -105,18 +141,15 @@ object TrackArt {
         val key = uri.toString()
         if (thumbs.containsKey(key) || art.containsKey(key) || synchronized(thumbMiss) { key in thumbMiss }) return
         val dir = java.io.File(ctx.cacheDir, "cover_thumbs").apply { mkdirs() }
-        val name = Integer.toHexString(key.hashCode()) + "_" + key.length
+        val name = "v2_" + Integer.toHexString(key.hashCode()) + "_" + key.length
         val jpg = java.io.File(dir, "$name.jpg"); val none = java.io.File(dir, "$name.none")
         val bmp: ImageBitmap? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            if (none.exists()) return@withContext null
+            if (none.exists() && System.currentTimeMillis() - none.lastModified() < 6 * 3600_000L) return@withContext null
             if (jpg.exists()) BitmapFactory.decodeFile(jpg.path)?.let { return@withContext it.asImageBitmap() }
             gate.acquire()
             try {
-                val b = runCatching {
-                    val r = android.media.MediaMetadataRetriever()
-                    try { r.setDataSource(ctx, uri); r.embeddedPicture } finally { runCatching { r.release() } }
-                }.getOrNull() ?: com.hanacx.aura.audio.EmbeddedTags.read(ctx, uri)?.cover
-                if (b == null) { runCatching { none.createNewFile() }; return@withContext null }
+                val b = readCoverBytes(ctx, uri)
+                if (b == null) { runCatching { none.delete(); none.createNewFile() }; return@withContext null }
                 val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(b, 0, b.size, o)
                 var sample = 1
@@ -139,11 +172,7 @@ object TrackArt {
         synchronized(tried) { if (!tried.add(key)) return }
         val bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
-                // The platform reader handles MP3 / FLAC / M4A; DSF and Opus are read by our own tag parser.
-                val b = runCatching {
-                    val r = android.media.MediaMetadataRetriever()
-                    try { r.setDataSource(ctx, uri); r.embeddedPicture } finally { runCatching { r.release() } }
-                }.getOrNull() ?: com.hanacx.aura.audio.EmbeddedTags.read(ctx, uri)?.cover ?: return@runCatching null
+                val b = readCoverBytes(ctx, uri) ?: return@runCatching null
                 val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(b, 0, b.size, o)
                 var sample = 1
@@ -151,7 +180,7 @@ object TrackArt {
                 BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
             }.getOrNull()
         }
-        if (bmp != null) art[key] = bmp else synchronized(tried) { /* keep as tried: no embedded art */ }
+        if (bmp != null) art[key] = bmp else synchronized(tried) { tried.remove(key) }   // allow a retry next time the track becomes current
     }
 }
 
