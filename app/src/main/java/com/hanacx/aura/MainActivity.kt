@@ -327,7 +327,9 @@ fun AuraRootApp(hwSr: Int = 48000) {
                 return if (cur + 1 < n) cur + 1 else if (wrap) 0 else n
             }
 
+            var captureIntent by remember { mutableIntStateOf(0) }   // bumped whenever the user picks another source; aborts a capture still waiting for its projection
             fun playTrackAt(idx: Int) {
+                captureIntent++
                 val list = tracks
                 if (idx !in list.indices) { isPlaying = false; return }
                 appCapture.stop(); captureActive = false
@@ -374,6 +376,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                 if (res.resultCode != Activity.RESULT_OK || data == null) captureError = "ยกเลิกการอนุญาตจับเสียง — ในหน้าต่างระบบให้เลือก “แชร์ทั้งหน้าจอ / Entire screen” แล้วกดเริ่ม"
                 if (res.resultCode == Activity.RESULT_OK && data != null) {
                     captureError = null
+                    val myIntent = ++captureIntent
                     streamer.stop()
                     activeIdx = -1
                     activeRadio = null
@@ -385,7 +388,13 @@ fun AuraRootApp(hwSr: Int = 48000) {
                             DiagLog.log("CAPTURE", "projection failed: ${captureError}")
                             captureActive = false
                             isPlaying = false
+                        } else if (myIntent != captureIntent) {
+                            // the user started a track / station while the system was still handing over the projection
+                            DiagLog.log("CAPTURE", "projection arrived after the source changed - discarded")
+                            runCatching { proj.stop() }
+                            ctx.startService(Intent(ctx, AuraForegroundService::class.java).setAction(AuraForegroundService.ACTION_CLEAR_CAPTURE))
                         } else {
+                            streamer.stop()
                             appCapture.startAppCapture(
                                 proj = proj,
                                 sampleRate = hwSr,
@@ -426,11 +435,13 @@ fun AuraRootApp(hwSr: Int = 48000) {
             }
 
             fun playRadio(st: WebStation) {
+                captureIntent++
                 appCapture.stop(); captureActive = false
                 activeRadio = st; activeIdx = -1; isPlaying = true
                 DiagLog.log("PLAY", "radio ${st.name} ${st.codec} ${st.bitrate}kbps")
                 TrackArt.current = null
                 streamer.playUrl(st.url) {
+                    if (activeRadio?.url != st.url) return@playUrl   // stale failure from a station the user already left
                     isPlaying = false
                     android.widget.Toast.makeText(ctx, "สถานี “${st.name}” เล่นไม่ได้ (ไม่มีสัญญาณหรือรูปแบบไม่รองรับ) ลองสถานีอื่น", android.widget.Toast.LENGTH_LONG).show()
                 }
@@ -466,6 +477,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                         captureError = "อุปกรณ์นี้ไม่รองรับการจับเสียงจากแอปอื่น"
                     }
                 } else {
+                    captureIntent++
                     streamer.stop()
                     activeIdx = -1
                     activeRadio = null
@@ -760,7 +772,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                     onTestSignal = { k ->
                                         testSignal = k
                                         if (k == 0) { streamer.stop(); isPlaying = false }
-                                        else { activeRadio = null; activeIdx = -1; streamer.playTestSignal(k, hwSr); isPlaying = true }
+                                        else { captureIntent++; appCapture.stop(); captureActive = false; activeRadio = null; activeIdx = -1; streamer.playTestSignal(k, hwSr); isPlaying = true }
                                     },
                                     onOpenAutoEq = { showAutoEqDialog = true },
                                     onClearImages = { AuraImageKind.entries.forEach { AuraImages.clear(ctx, it) } },

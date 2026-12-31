@@ -249,7 +249,7 @@ class AuraTrackStreamer(private val context: Context) {
                         if (!NativeAudioBridge.readEngineInfo(info) || info[10] < 15f) break
                         delay(40)
                     }
-                    if (retries == 0) { withContext(Dispatchers.Main) { onEnded() }; return@launch }
+                    if (retries == 0) { withContext(Dispatchers.Main) { if (myGen == generation) onEnded() }; return@launch }
                 }
                 // Live streams: reconnect after a drop instead of going silent. Exponential back-off with jitter, waits for the
                 // network to come back, resets once a connection has held for a while, and gives up only after ~30 quick failures.
@@ -261,7 +261,7 @@ class AuraTrackStreamer(private val context: Context) {
                 // A station that has never produced audio is most likely dead/unsupported: stop after 4 tries and say so.
                 if (attempt > (if (everPlayed) 30 else 4)) {
                     DiagLog.log("NET", "stream gave up after $attempt quick failures (everPlayed=$everPlayed)")
-                    withContext(Dispatchers.Main) { onFailed() }
+                    withContext(Dispatchers.Main) { if (myGen == generation) onFailed() }
                     return@launch
                 }
                 if (!NetWatch.online) {
@@ -547,10 +547,14 @@ class AuraTrackStreamer(private val context: Context) {
     }
 
     fun stop() {
-        generation++
-        decodeJob?.cancel()
+        val stopGen = ++generation
+        val j = decodeJob
+        j?.cancel()
         NativeAudioBridge.clearDeck(0)
         isPaused = false
+        // A cancelled decoder may still push one last block before it notices; wipe it once the job has really finished
+        // so no tail of the old track leaks into radio / app capture started right after.
+        if (j != null && j.isActive) scope.launch { j.join(); if (stopGen == generation) NativeAudioBridge.clearDeck(0) }
     }
 
     /** Built-in measurement sources (like the web build's Pink Noise / Sine Sweep): 1 = pink noise, 2 = log sine sweep, 3 = 1 kHz tone. */
