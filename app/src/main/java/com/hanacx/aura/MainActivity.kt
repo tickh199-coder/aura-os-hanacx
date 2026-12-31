@@ -99,11 +99,11 @@ fun AuraRootApp(hwSr: Int = 48000) {
     val scope = rememberCoroutineScope()
     val streamer = remember { com.hanacx.aura.audio.NetWatch.start(ctx); AuraTrackStreamer(ctx) }
     val appCapture = remember { AuraAppCaptureSession() }
+    val sc = remember { SourceController(streamer, appCapture) }
 
     DisposableEffect(Unit) {
         onDispose {
-            streamer.stop()
-            appCapture.stop()
+            sc.release()
         }
     }
 
@@ -175,7 +175,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
 
             var isPlaying by remember { mutableStateOf(false) }
             var testSignal by remember { mutableStateOf(0) }
-            var captureActive by remember { mutableStateOf(false) }
+            val captureActive by remember { derivedStateOf { sc.captureActive } }
             var captureT0 by remember { mutableLongStateOf(0L) }
             var captureSilentWarned by remember { mutableStateOf(false) }
             var captureMode by remember { mutableStateOf(ExternalCaptureMode.APP_AUDIO) }
@@ -327,12 +327,10 @@ fun AuraRootApp(hwSr: Int = 48000) {
                 return if (cur + 1 < n) cur + 1 else if (wrap) 0 else n
             }
 
-            var captureIntent by remember { mutableIntStateOf(0) }   // bumped whenever the user picks another source; aborts a capture still waiting for its projection
             fun playTrackAt(idx: Int) {
-                captureIntent++
                 val list = tracks
                 if (idx !in list.indices) { isPlaying = false; return }
-                appCapture.stop(); captureActive = false
+                sc.enterTrack()
                 activeIdx = idx; activeRadio = null; isPlaying = true
                 DiagLog.log("PLAY", "track #$idx ${list[idx].title} (${list[idx].format})")
                 TrackArt.current = list[idx].uri
@@ -376,31 +374,23 @@ fun AuraRootApp(hwSr: Int = 48000) {
                 if (res.resultCode != Activity.RESULT_OK || data == null) captureError = "ยกเลิกการอนุญาตจับเสียง — ในหน้าต่างระบบให้เลือก “แชร์ทั้งหน้าจอ / Entire screen” แล้วกดเริ่ม"
                 if (res.resultCode == Activity.RESULT_OK && data != null) {
                     captureError = null
-                    val myIntent = ++captureIntent
-                    streamer.stop()
+                    val myIntent = sc.reserveCapture()
                     activeIdx = -1
                     activeRadio = null
                     // Android 14+: the foreground service (type mediaProjection) must be running BEFORE getMediaProjection().
                     // So the service creates the projection and hands it back through ProjectionHub.
-                    ProjectionHub.listener = { proj, err ->
+                    ProjectionHub.listener = listener@{ proj, err ->
                         if (proj == null) {
-                            captureError = err ?: "ไม่สามารถเปิด MediaProjection ได้"
-                            DiagLog.log("CAPTURE", "projection failed: ${captureError}")
-                            captureActive = false
-                            isPlaying = false
-                        } else if (myIntent != captureIntent) {
-                            // the user started a track / station while the system was still handing over the projection
-                            DiagLog.log("CAPTURE", "projection arrived after the source changed - discarded")
-                            runCatching { proj.stop() }
-                            ctx.startService(Intent(ctx, AuraForegroundService::class.java).setAction(AuraForegroundService.ACTION_CLEAR_CAPTURE))
+                            DiagLog.log("CAPTURE", "projection failed: $err")
+                            if (sc.isCurrent(myIntent)) {   // a failure for a source the user already left must not pause the new one
+                                captureError = err ?: "ไม่สามารถเปิด MediaProjection ได้"
+                                isPlaying = false
+                            }
                         } else {
-                            streamer.stop()
-                            appCapture.startAppCapture(
-                                proj = proj,
-                                sampleRate = hwSr,
+                            val ok = sc.commitAppCapture(
+                                token = myIntent, proj = proj, sampleRate = hwSr,
                                 onStoppedExternally = {
                                     DiagLog.log("CAPTURE", "stopped externally")
-                                    captureActive = false
                                     isPlaying = false
                                     ctx.startService(Intent(ctx, AuraForegroundService::class.java)
                                         .setAction(AuraForegroundService.ACTION_CLEAR_CAPTURE))
@@ -408,11 +398,15 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                 onError = { msg ->
                                     DiagLog.log("CAPTURE", "error: $msg")
                                     captureError = msg
-                                    captureActive = false
                                     isPlaying = false
                                 }
                             )
-                            captureActive = true
+                            if (!ok) {
+                                // the user started a track / station while the system was still handing over the projection
+                                DiagLog.log("CAPTURE", "projection arrived after the source changed - discarded")
+                                ctx.startService(Intent(ctx, AuraForegroundService::class.java).setAction(AuraForegroundService.ACTION_CLEAR_CAPTURE))
+                                return@listener
+                            }
                             isPlaying = true
                             captureT0 = System.currentTimeMillis()
                             DiagLog.log("CAPTURE", "app capture started @${hwSr}Hz")
@@ -435,8 +429,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
             }
 
             fun playRadio(st: WebStation) {
-                captureIntent++
-                appCapture.stop(); captureActive = false
+                sc.enterRadio()
                 activeRadio = st; activeIdx = -1; isPlaying = true
                 DiagLog.log("PLAY", "radio ${st.name} ${st.codec} ${st.bitrate}kbps")
                 TrackArt.current = null
@@ -477,16 +470,10 @@ fun AuraRootApp(hwSr: Int = 48000) {
                         captureError = "อุปกรณ์นี้ไม่รองรับการจับเสียงจากแอปอื่น"
                     }
                 } else {
-                    captureIntent++
-                    streamer.stop()
                     activeIdx = -1
                     activeRadio = null
                     startFgService("External Mic / Line-In", "HANAC-X Low-Latency DSP", withMic = true)
-                    appCapture.startMicOrLineCapture(hwSr) { msg ->
-                        captureError = msg
-                        captureActive = false
-                    }
-                    captureActive = true
+                    sc.startMic(hwSr) { msg -> captureError = msg }
                     isPlaying = true
                 }
             }
@@ -694,8 +681,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                                 onStart = { doStartCapture() },
                                                 onStop = {
                                                     DiagLog.log("CAPTURE", "stopped by user: ${appCapture.captureStats()}")
-                                                    appCapture.stop()
-                                                    captureActive = false
+                                                    sc.stopCapture()
                                                     isPlaying = false
                                                 }
                                             )
@@ -771,8 +757,8 @@ fun AuraRootApp(hwSr: Int = 48000) {
                                     testSignal = if (isPlaying && activeIdx < 0 && activeRadio == null) testSignal else 0,
                                     onTestSignal = { k ->
                                         testSignal = k
-                                        if (k == 0) { streamer.stop(); isPlaying = false }
-                                        else { captureIntent++; appCapture.stop(); captureActive = false; activeRadio = null; activeIdx = -1; streamer.playTestSignal(k, hwSr); isPlaying = true }
+                                        if (k == 0) { sc.stopAll(); isPlaying = false }
+                                        else { sc.enterTest(); activeRadio = null; activeIdx = -1; streamer.playTestSignal(k, hwSr); isPlaying = true }
                                     },
                                     onOpenAutoEq = { showAutoEqDialog = true },
                                     onClearImages = { AuraImageKind.entries.forEach { AuraImages.clear(ctx, it) } },
