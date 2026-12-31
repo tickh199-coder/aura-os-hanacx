@@ -264,6 +264,7 @@ private fun runChecks(ctx: Context, d: DiagInput): List<DiagCheck> {
         val load = r.dspCpuUs / budgetUs * 100f
         val peak = r.dspCpuPeakUs / budgetUs * 100f
         when {
+            peak > 100f && r.xRuns == 0 && load < 40f -> add(1, "โหลด DSP", "ค่าเฉลี่ย ${load.roundToInt()}% • พีคครั้งเดียว ${peak.roundToInt()}% แต่ XRun = 0 ไม่มีเสียงสะดุด — มักเป็นระบบสลับงาน/หน้าจอวาดหนักชั่วขณะ ไม่ใช่ DSP หนักเกิน")
             peak > 100f -> add(2, "โหลด DSP", "ค่าเฉลี่ย ${load.roundToInt()}% • พีค ${peak.roundToInt()}% ของงบเวลา — เกินงบ เสียงจะขาด")
             load > 60f -> add(1, "โหลด DSP", "ค่าเฉลี่ย ${load.roundToInt()}% • พีค ${peak.roundToInt()}% — ใกล้เต็ม")
             else -> add(0, "โหลด DSP", "ค่าเฉลี่ย ${load.roundToInt()}% • พีค ${peak.roundToInt()}% ของงบเวลา")
