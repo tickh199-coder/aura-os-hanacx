@@ -31,17 +31,19 @@ fun HiResDirectCard(tokens: AuraThemeTokens, alpha: Float) {
             }
             Switch(checked = on, onCheckedChange = { HiResDirect.setEnabled(it) })
         }
-        val usbOn by com.hanacx.aura.audio.UsbDirect.enabled
-        val usbStatus by com.hanacx.aura.audio.UsbDirect.status
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("USB Audio Direct (ไดรเวอร์ในแอป · ทดลอง)", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        if (on) {
+            val usb = com.hanacx.aura.audio.UsbDirect
+            val active by usb.active
+            val phone by usb.phoneVolume
+            val app by usb.appVolume
+            if (active) {
+                DspSliderRow("ระดับเสียง USB Direct (คูณกับปุ่มเสียงมือถือ)", app * 100f, 0f, 100f, "%", tokens) { usb.setAppVolume(it / 100f) }
                 Text(
-                    usbStatus + "\nใช้ร่วมกับ Hi-Res Direct: ส่งเสียงเข้า DAC เองผ่าน USB โดยไม่ผ่านมิกเซอร์ Android (แอปอื่นจะไม่มีเสียงจาก DAC ระหว่างนี้) ครั้งแรกระบบจะถามสิทธิ์ USB",
-                    color = if (usbOn) tokens.accent else tokens.textSecondary, fontSize = 11.sp, lineHeight = 15.sp
+                    "ปุ่มเสียงมือถือ ${(phone * 100f).toInt()}% • รวมแล้ว ${if (usb.gain() >= 0.999f) "0.0" else "%.1f".format(20f * kotlin.math.log10(usb.gain().coerceAtLeast(1e-4f)))} dB" +
+                        " • ที่ระดับสูงสุดทั้งคู่ = Bit-Perfect ไม่แตะตัวอย่างเสียงเลย",
+                    color = tokens.textMuted, fontSize = 10.sp, lineHeight = 14.sp
                 )
             }
-            Switch(checked = usbOn, onCheckedChange = { com.hanacx.aura.audio.UsbDirect.setEnabled(it) })
         }
         val match by HiResDirect.matchUsbRate
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -55,7 +57,8 @@ fun HiResDirectCard(tokens: AuraThemeTokens, alpha: Float) {
             Switch(checked = match, onCheckedChange = { HiResDirect.setMatchUsbRate(it) })
         }
         Text(
-            "เมื่อเปิด: ข้าม EQ, Limiter, Reverb, Dither และทุกเอฟเฟกต์ (ปุ่ม BYPASS บนหัวจอจะติดไว้) เปิดสตรีมที่เรทตามไฟล์ และแอปเลือก Exclusive ให้ถ้า DAC รองรับ\n" +
+            "เมื่อเสียบ USB DAC: แอปใช้ไดรเวอร์ USB ของตัวเองอัตโนมัติ (ส่งเสียงเข้า DAC โดยไม่ผ่านมิกเซอร์ Android, แอปอื่นจะไม่มีเสียงจาก DAC ระหว่างนี้, ครั้งแรกระบบถามสิทธิ์ USB) ถ้าเปิดไม่ได้จะถอยไปใช้ Bit-Perfect ของ Android เอง\n" +
+                "เมื่อเปิด: ข้าม EQ, Limiter, Reverb, Dither และทุกเอฟเฟกต์ (ปุ่ม BYPASS บนหัวจอจะติดไว้) เปิดสตรีมที่เรทตามไฟล์ และแอปเลือก Exclusive ให้ถ้า DAC รองรับ\n" +
                 "ต่อ USB DAC บน Android 14+: ขอให้ระบบใช้ Bit-Perfect ด้วย เพื่อไม่ให้ Android ผสมหรือรีแซมเปิลซ้ำ\n" +
                 "ไม่มี USB DAC: ยังข้าม DSP ได้ แต่ระบบอาจรีแซมเปิลก่อนถึงลำโพง/หูฟัง (ดูบรรทัดสถานะด้านบน)\n" +
                 "ตัวจับเสียงแอปอื่นจะไม่มี EQ ระหว่างเปิดโหมดนี้ และเปลี่ยนเรทอัตโนมัติเมื่อเพลงถัดไปมีเรทต่างกัน (อาจมีช่วงเงียบสั้นๆ)",

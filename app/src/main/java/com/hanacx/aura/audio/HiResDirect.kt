@@ -103,6 +103,7 @@ object HiResDirect {
         appCtx?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean("on", on)?.apply()
         scope.launch {
             if (on) {
+                UsbDirect.probe()     // reads the DAC's descriptors and asks for USB permission up front (no-op without a USB DAC)
                 if (lastSrc > 0) applyRate(lastSrc) else status.value = "เปิดอยู่ · รอเพลงเริ่มเล่นเพื่อตั้งเรทตามไฟล์"
             } else {
                 release()

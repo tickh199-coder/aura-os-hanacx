@@ -21,7 +21,11 @@ import com.hanacx.aura.ui.DiagLog
  * While the DAC is claimed here, Android's own audio route to it is gone (other apps cannot use it) — [stop] gives it back.
  */
 object UsbDirect {
-    val enabled = mutableStateOf(false)
+    /** No longer a user switch: Hi-Res Direct tries the own driver whenever a USB DAC is present and falls back to Android's bit-perfect path. */
+    val enabled = mutableStateOf(true)
+    /** Volume of the own-driver path: the phone's media volume (hardware keys) x this in-app level. */
+    val appVolume = mutableStateOf(1f)
+    val phoneVolume = mutableStateOf(1f)
     val status = mutableStateOf("ปิดอยู่")
     val active = mutableStateOf(false)
     /** Descriptor dump / driver log for the diagnostics report. */
@@ -39,7 +43,35 @@ object UsbDirect {
 
     fun init(ctx: Context) {
         appCtx = ctx.applicationContext
-        enabled.value = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("usb_direct", false)
+        appVolume.value = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat("usb_vol", 1f).coerceIn(0f, 1f)
+        readPhoneVolume()
+        val rx = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                if (i.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) == android.media.AudioManager.STREAM_MUSIC) { readPhoneVolume(); pushVolume() }
+            }
+        }
+        val f = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+        if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(rx, f, Context.RECEIVER_NOT_EXPORTED) else ctx.registerReceiver(rx, f)
+    }
+
+    private fun readPhoneVolume() {
+        val am = appCtx?.getSystemService(android.media.AudioManager::class.java) ?: return
+        val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+        phoneVolume.value = if (max > 0) am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() / max else 1f
+    }
+
+    /** Linear gain sent to the USB feeder. Exactly 1.0 when both are at maximum, so the stream stays bit-perfect. */
+    fun gain(): Float {
+        val f = phoneVolume.value.coerceIn(0f, 1f); val a = appVolume.value.coerceIn(0f, 1f)
+        return if (f >= 0.999f && a >= 0.999f) 1f else f * f * a
+    }
+
+    fun pushVolume() { NativeAudioBridge.setUsbVolume(gain()) }
+
+    fun setAppVolume(v: Float) {
+        appVolume.value = v.coerceIn(0f, 1f)
+        appCtx?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putFloat("usb_vol", appVolume.value)?.apply()
+        pushVolume()
     }
 
     fun setEnabled(on: Boolean) {
@@ -117,6 +149,7 @@ object UsbDirect {
         val um = ctx.getSystemService(Context.USB_SERVICE) as UsbManager
         if (!um.hasPermission(d)) { withPermission(d) { HiResDirect.onUsbLost() }; return -1 }
         stop()
+        readPhoneVolume(); pushVolume()   // the DAC must never start at full scale: the Android mixer volume does not exist on this path
         NativeAudioBridge.stopEngine()    // close the Oboe stream first, or its disconnect handler would reopen the speaker route when we claim the DAC
         val c = um.openDevice(d) ?: run { status.value = "เปิด USB DAC ไม่ได้"; return -1 }
         val raw = c.rawDescriptors

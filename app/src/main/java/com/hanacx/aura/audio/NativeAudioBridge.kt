@@ -33,6 +33,8 @@ object NativeAudioBridge {
     external fun startUsbEngine(fd: Int, desc: ByteArray, sampleRate: Int): Int
     /** Blocks on the calling thread while the USB stream runs; returns after stopEngine() or unplug. */
     external fun usbRun()
+    /** Master gain 0..1 for the own-driver USB path (1.0 = untouched, bit-perfect). */
+    external fun setUsbVolume(gain: Float)
     external fun usbStats(): String
     external fun usbDescribe(fd: Int, desc: ByteArray): String
     external fun stopEngine()

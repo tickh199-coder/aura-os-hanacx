@@ -68,6 +68,8 @@ class AuraNativeAudio final : public oboe::AudioStreamDataCallback, public oboe:
     std::shared_ptr<oboe::AudioStream> stream_;
     std::shared_ptr<hx::usb::Stream> usb_;        // direct USB audio output (replaces the Oboe stream while active)
     std::mutex usb_mutex_;
+    std::atomic<float> usb_gain_{1.0f};            // master volume for the own-driver USB path (Android's mixer volume does not apply there)
+    float usb_gain_cur_{1.0f};                    // USB feeder thread only
     std::string usb_log_;
     void* rust_dsp_{nullptr};
     std::atomic<uint32_t> hw_sr_{48000};
@@ -217,12 +219,25 @@ public:
         return rate;
     }
 
+    void setUsbGain(float g) { usb_gain_.store(std::isfinite(g) ? std::clamp(g, 0.0f, 1.0f) : 0.0f, std::memory_order_relaxed); }
+
     // Blocks on the calling (Kotlin, audio-priority) thread until stop() / unplug.
     void usbRun() {
         std::shared_ptr<hx::usb::Stream> s;
         { std::lock_guard<std::mutex> g(usb_mutex_); s = usb_; }
         if (!s) return;
-        s->run([this](float* out, size_t frames) { renderChunk(out, frames); });
+        usb_gain_cur_ = usb_gain_.load(std::memory_order_relaxed);     // start exactly at the target: no burst at stream start
+        s->run([this](float* out, size_t frames) {
+            renderChunk(out, frames);
+            // Exactly 1.0 = untouched samples (bit-perfect). Anything else ramps linearly over the chunk (no zipper noise).
+            const float tgt = usb_gain_.load(std::memory_order_relaxed);
+            if (tgt != 1.0f || usb_gain_cur_ != 1.0f) {
+                float g = usb_gain_cur_;
+                const float step = frames ? (tgt - g) / static_cast<float>(frames) : 0.0f;
+                for (size_t i = 0; i < frames; ++i) { g += step; out[2 * i] *= g; out[2 * i + 1] *= g; }
+                usb_gain_cur_ = tgt;
+            }
+        });
     }
 
     std::string usbStats() {
@@ -600,6 +615,8 @@ JNIEXPORT jint JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_startUsbEngi
 }
 
 JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_usbRun(JNIEnv*, jobject) { g_audio.usbRun(); }
+
+JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_setUsbVolume(JNIEnv*, jobject, jfloat g) { g_audio.setUsbGain(g); }
 
 JNIEXPORT jstring JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_usbStats(JNIEnv* env, jobject) {
     return env->NewStringUTF(g_audio.usbStats().c_str());

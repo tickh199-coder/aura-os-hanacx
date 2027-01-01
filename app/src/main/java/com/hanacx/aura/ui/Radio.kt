@@ -160,6 +160,7 @@ private fun decodeLogo(b: ByteArray, minSide: Int): ImageBitmap? {
 /** Station logo (favicon) with fallbacks, shared by the radio list and the Now Playing page. */
 @Composable
 fun rememberRadioLogo(url: String?, streamUrl: String = ""): ImageBitmap? {
+    val appCtx = LocalContext.current.applicationContext
     val key = (url?.trim().orEmpty()).ifBlank { streamUrl.trim() }
     val bmp by produceState(logos.get(key.ifBlank { "-" }), key) {
         if (key.isBlank()) { value = null; return@produceState }
@@ -167,9 +168,14 @@ fun rememberRadioLogo(url: String?, streamUrl: String = ""): ImageBitmap? {
             if (synchronized(logoMiss) { key in logoMiss }) return@withContext null
             var r: ImageBitmap? = null
             val own = url?.trim().orEmpty()
-            for (c in logoCandidates(own, streamUrl)) {
+            val file = java.io.File(java.io.File(appCtx.cacheDir, "radio_logos").apply { mkdirs() }, Integer.toHexString(key.hashCode()) + "_" + key.length)
+            if (file.exists()) r = runCatching { decodeLogo(file.readBytes(), 1) }.getOrNull()      // logos are kept on disk between visits and restarts
+            if (r == null) for (c in logoCandidates(own, streamUrl)) {
                 val owned = own.isNotEmpty() && c.contains(own.removePrefix("http://").removePrefix("https://").removePrefix("//"))
-                r = runCatching { decodeLogo(download(c, 1_500_000), if (owned) 1 else 40) }.getOrNull()
+                r = runCatching {
+                    val bytes = download(c, 1_500_000)
+                    decodeLogo(bytes, if (owned) 1 else 40)?.also { runCatching { file.writeBytes(bytes) } }
+                }.getOrNull()
                 if (r != null) break
             }
             if (r != null) logos.put(key, r) else synchronized(logoMiss) { logoMiss += key }
@@ -217,25 +223,71 @@ fun Chip(label: String, sel: Boolean, tokens: AuraThemeTokens, onClick: () -> Un
     )
 }
 
+/** Lives as long as the process: leaving the Radio page and coming back restores filters, list and scroll position instantly. */
+object RadioUi {
+    var country by mutableStateOf("TH")
+    var genre by mutableStateOf("all")
+    var query by mutableStateOf("")
+    var submitted by mutableStateOf("")
+    var stations by mutableStateOf<List<WebStation>>(emptyList())
+    var stationsKey by mutableStateOf("")
+    var loadedAt = 0L
+    val listState = androidx.compose.foundation.lazy.LazyListState()
+}
+
+private const val FRESH_MS = 5 * 60_000L
+
+/** Station lists survive app restarts too (last 12 searches), so the page opens with content even before the network answers. */
+private fun diskGet(prefs: android.content.SharedPreferences, key: String): Pair<List<WebStation>, Long>? {
+    val txt = prefs.getString("sc_$key", null) ?: return null
+    val at = prefs.getLong("st_$key", 0L)
+    return runCatching { parse(txt) to at }.getOrNull()?.takeIf { it.first.isNotEmpty() }
+}
+
+private fun diskPut(prefs: android.content.SharedPreferences, key: String, list: List<WebStation>) {
+    val keys = runCatching { JSONArray(prefs.getString("sc_keys", "[]")!!) }.getOrDefault(JSONArray())
+    val order = ArrayList<String>(); for (k in 0 until keys.length()) order += keys.getString(k)
+    order.remove(key); order += key
+    val ed = prefs.edit()
+    while (order.size > 12) { val old = order.removeAt(0); ed.remove("sc_$old"); ed.remove("st_$old") }
+    ed.putString("sc_keys", JSONArray(order).toString())
+    ed.putString("sc_$key", JSONArray(list.map { it.json() }).toString()).putLong("st_$key", System.currentTimeMillis())
+    ed.apply()
+}
+
 @Composable
 fun RadioScreen(activeUrl: String?, tokens: AuraThemeTokens, alpha: Float, onPlay: (WebStation) -> Unit) {
     val prefs = LocalContext.current.getSharedPreferences("aura_radio", Context.MODE_PRIVATE)
     var favs by remember { mutableStateOf(runCatching { parse(prefs.getString("stations", "[]")!!) }.getOrDefault(emptyList())) }
-    var country by remember { mutableStateOf("TH") }
-    var genre by remember { mutableStateOf("all") }
-    var query by remember { mutableStateOf("") }
-    var submitted by remember { mutableStateOf("") }
-    var stations by remember { mutableStateOf<List<WebStation>>(emptyList()) }
+    val country = RadioUi.country
+    val genre = RadioUi.genre
+    val query = RadioUi.query
+    val submitted = RadioUi.submitted
+    val stations = RadioUi.stations
     var loading by remember { mutableStateOf(false) }
     var offline by remember { mutableStateOf(false) }
 
     LaunchedEffect(country, genre, submitted) {
         offline = false
         if (country == "FAV") return@LaunchedEffect
-        loading = true
-        val result = search(country, if (genre == "all" || genre == "hifi") "" else genre, submitted)
+        val tag = if (genre == "all" || genre == "hifi") "" else genre
+        val key = "$country|$tag|${submitted.trim().lowercase()}"
+        val now = System.currentTimeMillis()
+        if (RadioUi.stationsKey == key && RadioUi.stations.isNotEmpty() && now - RadioUi.loadedAt < FRESH_MS) return@LaunchedEffect   // already on screen and fresh
+        val cached = withContext(Dispatchers.IO) { diskGet(prefs, key) }
+        if (cached != null) {
+            if (RadioUi.stationsKey != key) { RadioUi.stations = cached.first; RadioUi.stationsKey = key; runCatching { RadioUi.listState.scrollToItem(0) } }
+            if (now - cached.second < FRESH_MS) { RadioUi.loadedAt = cached.second; return@LaunchedEffect }
+            loading = false            // show the saved list at once, refresh silently behind it
+        } else {
+            loading = true
+        }
+        val result = search(country, tag, submitted)
         offline = result == null
-        stations = result ?: FALLBACK.filter { country == "GLOBAL" || it.country == country }
+        val list = result ?: (if (cached != null) cached.first else FALLBACK.filter { country == "GLOBAL" || it.country == country })
+        if (RadioUi.stationsKey != key) runCatching { RadioUi.listState.scrollToItem(0) }
+        RadioUi.stations = list; RadioUi.stationsKey = key
+        if (result != null) { RadioUi.loadedAt = System.currentTimeMillis(); withContext(Dispatchers.IO) { diskPut(prefs, key, result) } }
         loading = false
     }
     val shown = (if (country == "FAV") favs else stations).filter { genre != "hifi" || it.bitrate >= 192 }
@@ -243,20 +295,20 @@ fun RadioScreen(activeUrl: String?, tokens: AuraThemeTokens, alpha: Float, onPla
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            COUNTRIES.forEach { (id, label) -> Chip(label, id == country, tokens) { country = id } }
+            COUNTRIES.forEach { (id, label) -> Chip(label, id == country, tokens) { RadioUi.country = id } }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            GENRES.forEach { (id, label) -> Chip(label, id == genre, tokens) { genre = id } }
+            GENRES.forEach { (id, label) -> Chip(label, id == genre, tokens) { RadioUi.genre = id } }
         }
         OutlinedTextField(
-            value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            value = query, onValueChange = { RadioUi.query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             placeholder = { Text("ค้นหาคลื่นวิทยุ...", fontSize = 13.sp) },
-            trailingIcon = { IconButton(onClick = { submitted = query }) { Icon(Icons.Rounded.Search, "ค้นหา", tint = tokens.accent) } }
+            trailingIcon = { IconButton(onClick = { RadioUi.submitted = query }) { Icon(Icons.Rounded.Search, "ค้นหา", tint = tokens.accent) } }
         )
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = tokens.accent)
         if (offline) Text("เชื่อมต่อรายชื่อสถานีไม่ได้ แสดงสถานีสำรอง", color = tokens.textSecondary, fontSize = 11.sp)
         if (!loading && shown.isEmpty()) Text("ไม่พบสถานี", color = tokens.textSecondary, fontSize = 13.sp)
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(state = RadioUi.listState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(shown) { st ->
                 val cur = st.url == activeUrl
                 val fav = favs.any { it.url == st.url }

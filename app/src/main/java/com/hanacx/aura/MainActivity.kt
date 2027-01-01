@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
         DiagLog.install(applicationContext)
         HiResDirect.init(applicationContext)
         com.hanacx.aura.audio.UsbDirect.init(applicationContext)
+        volumeControlStream = android.media.AudioManager.STREAM_MUSIC   // hardware volume keys always drive media volume (the USB-direct path follows it)
         DiagLog.log("APP", "onCreate (rotation-safe config) SDK ${android.os.Build.VERSION.SDK_INT}")
         NativeAudioBridge.startEngine(hwSr)
         ImpulseResponseStore.scope.launch { ImpulseResponseStore.init(applicationContext) }
