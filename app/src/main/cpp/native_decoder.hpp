@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <atomic>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -133,6 +134,10 @@ public:
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Highest PCM rate a DSD file may be converted to. DSD64 always becomes 176.4/192 kHz; DSD128/256 go up (352.8 / 705.6 kHz ...)
+// as far as this limit allows (set from the USB DAC's real capabilities; default keeps the old 176.4/192 kHz ceiling).
+inline std::atomic<uint32_t> g_dsdMaxOutRate{192000};
+
 // DSD (DSF / DSDIFF) -> PCM
 class DsdSource final : public PcmSource {
     int fd_;
@@ -220,7 +225,13 @@ class DsdSource final : public PcmSource {
     }
 
     void buildFilter() {
-        outRate_ = (dsdRate_ % 44100 == 0) ? 176400u : 192000u;
+        const uint32_t base = (dsdRate_ % 44100 == 0) ? 176400u : 192000u;
+        // dsdRate/16 is the best fit (same filter length as DSD64 -> 176.4 kHz, so CPU per second of music does not grow);
+        // halve only while it exceeds what the sink can take, never below the 176.4/192 kHz base.
+        outRate_ = dsdRate_ / 16;
+        const uint32_t maxOut = g_dsdMaxOutRate.load(std::memory_order_relaxed);
+        while (outRate_ > maxOut && outRate_ / 2 >= base) outRate_ /= 2;
+        if (outRate_ < base) outRate_ = base;
         dec_ = dsdRate_ / outRate_;
         db_ = dec_ / 8;
         nb_ = static_cast<size_t>(dec_) * 4;                    // taps = 32 * D bits

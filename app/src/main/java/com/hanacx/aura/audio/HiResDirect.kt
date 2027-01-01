@@ -52,6 +52,8 @@ object HiResDirect {
         enabled.value = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("on", false)
         matchUsbRate.value = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("match_usb", true)
         if (enabled.value) status.value = "เปิดอยู่ · รอเพลงเริ่มเล่นเพื่อตั้งเรทตามไฟล์"
+        if (enabled.value) scope.launch { UsbDirect.probe() }     // learn the DAC's top rate so the first DSD file can already use it
+        updateDsdLimit()
         val am = ctx.getSystemService(AudioManager::class.java) ?: return
         val cb = object : AudioDeviceCallback() {
             // A DAC being plugged in or out changes which device the bit-perfect request must target.
@@ -60,6 +62,13 @@ object HiResDirect {
         }
         deviceCb = cb
         am.registerAudioDeviceCallback(cb, null)
+    }
+
+    /** DSD128/256 are converted as high as the USB DAC accepts (only while Direct is on); otherwise the classic 176.4/192 kHz ceiling. */
+    fun updateDsdLimit() {
+        val lim = if (enabled.value && UsbDirect.findDevice() != null && UsbDirect.maxRate > 0) UsbDirect.maxRate.coerceIn(176400, 768000) else 192000
+        NativeDecoder.setDsdMaxRate(lim)
+        DiagLog.log("DSD", "PCM conversion ceiling $lim Hz")
     }
 
     fun setMatchUsbRate(on: Boolean) {
@@ -101,6 +110,7 @@ object HiResDirect {
     fun setEnabled(on: Boolean) {
         enabled.value = on
         appCtx?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean("on", on)?.apply()
+        updateDsdLimit()
         scope.launch {
             if (on) {
                 UsbDirect.probe()     // reads the DAC's descriptors and asks for USB permission up front (no-op without a USB DAC)
@@ -125,6 +135,8 @@ object HiResDirect {
     fun onUsbLost() { scope.launch { UsbDirect.stop(); if (enabled.value && lastSrc > 0) applyRate(lastSrc) } }
 
     private fun reapply() {
+        if (enabled.value) UsbDirect.probe() else UsbDirect.maxRate = 0
+        updateDsdLimit()
         if (!enabled.value) {
             if (lastSrc > 0 && matchUsbRate.value) scope.launch { matchedRate = 0; matchUsb(lastSrc) }
             return
@@ -143,11 +155,11 @@ object HiResDirect {
                 curRate = uh
                 bitPerfect.value = true
                 status.value = "USB DIRECT (ไดรเวอร์ในแอป) · $uh Hz\nข้ามระบบเสียงของ Android ทั้งหมด"
-                detail = "usb: own driver, no Android mixer\n" + UsbDirect.detail
+                detail = "usb: own driver, no Android mixer\nconverterOutputRate=$sr Hz  sinkAcceptedRate=$uh Hz  dacMaxRate=${UsbDirect.maxRate} Hz\n" + UsbDirect.detail
                 DiagLog.log("DIRECT", status.value.replace('\n', ' '))
                 return@synchronized
             } else if (UsbDirect.findDevice() != null) {
-                DiagLog.log("DIRECT", "own USB driver unavailable at $sr Hz → Android path")
+                DiagLog.log("DIRECT", "own USB driver rejected $sr Hz (DAC max ${UsbDirect.maxRate} Hz, reason: ${UsbDirect.status.value}) → Android path")
             }
         }
         val dev = usbOutput(am)

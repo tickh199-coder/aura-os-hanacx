@@ -7,6 +7,10 @@
 extern "C" {
 
 // Takes ownership of [fd]. Returns 0 when the file is not FLAC/WAV/DSD or is damaged (the caller then falls back to MediaCodec).
+JNIEXPORT void JNICALL Java_com_hanacx_aura_audio_NativeDecoder_setDsdMaxRate(JNIEnv*, jobject, jint hz) {
+    hx::g_dsdMaxOutRate.store(static_cast<uint32_t>(std::max(176400, std::min(hz, 1411200))), std::memory_order_relaxed);
+}
+
 JNIEXPORT jlong JNICALL Java_com_hanacx_aura_audio_NativeDecoder_open(JNIEnv*, jobject, jint fd) {
     auto s = hx::openSource(fd);
     return s ? reinterpret_cast<jlong>(s.release()) : 0;

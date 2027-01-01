@@ -581,6 +581,23 @@ static AuraNativeAudio g_audio;
 
 extern "C" {
 
+/** Highest PCM rate (stereo, 16-32 bit) the USB DAC's playback alternates accept; 0 if unknown. */
+JNIEXPORT jint JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_usbMaxPcmRate(JNIEnv* env, jobject, jint fd, jbyteArray desc) {
+    const jsize n = env->GetArrayLength(desc);
+    std::vector<uint8_t> d(static_cast<size_t>(n));
+    env->GetByteArrayRegion(desc, 0, n, reinterpret_cast<jbyte*>(d.data()));
+    auto info = hx::usb::parse(d.data(), d.size());
+    const int dfd = ::dup(fd);
+    if (dfd >= 0) { hx::usb::queryClockRanges(dfd, info); ::close(dfd); }
+    uint32_t best = 0;
+    for (const auto& a : info.alts) {
+        if (!(a.pcm || a.flt) || a.channels < 2 || a.subslot < 2 || a.subslot > 4) continue;
+        uint32_t m = a.rates.empty() ? a.rateMax : *std::max_element(a.rates.begin(), a.rates.end());
+        best = std::max(best, m);
+    }
+    return static_cast<jint>(best);
+}
+
 JNIEXPORT jint JNICALL Java_com_hanacx_aura_audio_NativeAudioBridge_startEngine(JNIEnv*, jobject, jint sr) {
     auto r = g_audio.start(static_cast<uint32_t>(sr));
     return r ? static_cast<jint>(*r) : -1;

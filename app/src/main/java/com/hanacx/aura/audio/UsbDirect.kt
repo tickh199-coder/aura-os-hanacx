@@ -26,6 +26,8 @@ object UsbDirect {
     /** Volume of the own-driver path: the phone's media volume (hardware keys) x this in-app level. */
     val appVolume = mutableStateOf(1f)
     val phoneVolume = mutableStateOf(1f)
+    /** Highest PCM rate the connected DAC reports (0 = not probed yet). Decides how high DSD128/256 may be converted. */
+    @Volatile var maxRate = 0
     val status = mutableStateOf("ปิดอยู่")
     val active = mutableStateOf(false)
     /** Descriptor dump / driver log for the diagnostics report. */
@@ -130,11 +132,14 @@ object UsbDirect {
                 // control requests need the audio interfaces claimed
                 for (k in 0 until d.interfaceCount) { val i = d.getInterface(k); if (i.interfaceClass == UsbConstants.USB_CLASS_AUDIO) c.claimInterface(i, true) }
                 detail = "${d.productName} (${d.vendorId.toString(16)}:${d.productId.toString(16)})\n" + NativeAudioBridge.usbDescribe(c.fileDescriptor, raw)
+                maxRate = NativeAudioBridge.usbMaxPcmRate(c.fileDescriptor, raw)
+                detail += "\nmax PCM rate: $maxRate Hz"
                 for (k in 0 until d.interfaceCount) { val i = d.getInterface(k); if (i.interfaceClass == UsbConstants.USB_CLASS_AUDIO) c.releaseInterface(i) }
             } catch (t: Throwable) {
                 detail = "probe failed: ${t.javaClass.simpleName}: ${t.message}"
             } finally { c.close() }
-            DiagLog.log("USB", "descriptors read")
+            DiagLog.log("USB", "descriptors read, max PCM $maxRate Hz")
+            HiResDirect.updateDsdLimit()
         }
     }
 

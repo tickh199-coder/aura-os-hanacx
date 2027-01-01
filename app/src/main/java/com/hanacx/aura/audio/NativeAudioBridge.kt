@@ -35,6 +35,8 @@ object NativeAudioBridge {
     external fun usbRun()
     /** Master gain 0..1 for the own-driver USB path (1.0 = untouched, bit-perfect). */
     external fun setUsbVolume(gain: Float)
+    /** Highest PCM rate the DAC's playback alternates accept, read from its descriptors (0 = unknown). */
+    external fun usbMaxPcmRate(fd: Int, desc: ByteArray): Int
     external fun usbStats(): String
     external fun usbDescribe(fd: Int, desc: ByteArray): String
     external fun stopEngine()

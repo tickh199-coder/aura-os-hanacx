@@ -8,6 +8,8 @@ object NativeDecoder {
     init { System.loadLibrary("aura_audio") }
 
     external fun open(fd: Int): Long
+    /** Ceiling for DSD->PCM conversion (DSD128 -> 352.8 kHz, DSD256 -> 705.6 kHz ...); takes effect for the next file that is opened. */
+    external fun setDsdMaxRate(hz: Int)
     /** out = [sampleRate, channels, bitsPerSample (1 = DSD), kind (1 FLAC, 2 WAV, 3 DSD)] */
     external fun info(handle: Long, out: IntArray): Boolean
     external fun totalFrames(handle: Long): Long
