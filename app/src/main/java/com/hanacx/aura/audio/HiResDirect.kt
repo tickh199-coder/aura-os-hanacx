@@ -27,6 +27,9 @@ object HiResDirect {
     val enabled = mutableStateOf(false)
     val status = mutableStateOf("ปิดอยู่")
     val bitPerfect = mutableStateOf(false)
+    /** Short badge for the signal path (BIT-PERFECT / DIRECT / CONVERTED / BLUETOOTH / DSP) and the plain-language reason behind it. */
+    val badge = mutableStateOf("DSP")
+    val badgeReason = mutableStateOf("")
     /** With a USB DAC plugged in and Direct off: open the engine at the file's own rate (up to 96 kHz) instead of the phone's 48 kHz. */
     val matchUsbRate = mutableStateOf(true)
     private var matchedRate = 0
@@ -54,6 +57,7 @@ object HiResDirect {
         if (enabled.value) status.value = "เปิดอยู่ · รอเพลงเริ่มเล่นเพื่อตั้งเรทตามไฟล์"
         if (enabled.value) scope.launch { UsbDirect.probe() }     // learn the DAC's top rate so the first DSD file can already use it
         updateDsdLimit()
+        refreshIdleBadge()
         val am = ctx.getSystemService(AudioManager::class.java) ?: return
         val cb = object : AudioDeviceCallback() {
             // A DAC being plugged in or out changes which device the bit-perfect request must target.
@@ -62,6 +66,23 @@ object HiResDirect {
         }
         deviceCb = cb
         am.registerAudioDeviceCallback(cb, null)
+    }
+
+    private fun btOutput(am: AudioManager): AudioDeviceInfo? =
+        am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (it.type == AudioDeviceInfo.TYPE_BLE_HEADSET || it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER))
+        }
+
+    /** Badge for the cases where Direct is not (or cannot be) in charge. */
+    private fun refreshIdleBadge() {
+        val am = appCtx?.getSystemService(AudioManager::class.java) ?: return
+        val bt = btOutput(am) != null
+        val usb = usbOutput(am) != null
+        if (bt && !usb) { badge.value = "BLUETOOTH"; badgeReason.value = "บลูทูธต้องบีบอัดด้วยโคเดกก่อนส่ง จึงไม่ใช่ Bit-Perfect (ใช้เรท 48 kHz ปกติ)"; return }
+        if (enabled.value) return
+        badge.value = "DSP"
+        badgeReason.value = if (usb) "Direct ปิดอยู่ — เสียงผ่าน EQ/เอฟเฟกต์ของแอปแล้วถึง DAC" else "Direct ปิดอยู่ — เสียงผ่าน EQ/เอฟเฟกต์ของแอป"
     }
 
     /** DSD128/256 are converted as high as the USB DAC accepts (only while Direct is on); otherwise the classic 176.4/192 kHz ceiling. */
@@ -135,6 +156,7 @@ object HiResDirect {
     fun onUsbLost() { scope.launch { UsbDirect.stop(); if (enabled.value && lastSrc > 0) applyRate(lastSrc) } }
 
     private fun reapply() {
+        refreshIdleBadge()
         if (enabled.value) UsbDirect.probe() else UsbDirect.maxRate = 0
         updateDsdLimit()
         if (!enabled.value) {
@@ -155,6 +177,13 @@ object HiResDirect {
                 curRate = uh
                 bitPerfect.value = true
                 status.value = "USB DIRECT (ไดรเวอร์ในแอป) · $uh Hz\nข้ามระบบเสียงของ Android ทั้งหมด"
+                val unity = UsbDirect.gain() >= 0.999f
+                badge.value = if (uh == sr && unity) "BIT-PERFECT" else if (uh != sr) "CONVERTED" else "DIRECT"
+                badgeReason.value = when {
+                    uh != sr -> "DAC รับเรท $sr Hz ไม่ได้ (สูงสุด ${UsbDirect.maxRate} Hz) — แปลงเป็น $uh Hz"
+                    !unity -> "ปรับระดับเสียงอยู่ — ตั้งเสียงสูงสุดทั้งมือถือและแอปเพื่อ Bit-Perfect"
+                    else -> "ส่งตรงเข้า DAC ที่เรท $uh Hz ไม่ผ่านมิกเซอร์ Android"
+                }
                 detail = "usb: own driver, no Android mixer\nconverterOutputRate=$sr Hz  sinkAcceptedRate=$uh Hz  dacMaxRate=${UsbDirect.maxRate} Hz\n" + UsbDirect.detail
                 DiagLog.log("DIRECT", status.value.replace('\n', ' '))
                 return@synchronized
@@ -201,6 +230,20 @@ object HiResDirect {
             if (bp && !matched) append(" · ระบบอาจไม่ยอมใช้ฟอร์แมตนี้")
             if (why.isNotEmpty()) append("\n$why")
             dev?.productName?.toString()?.takeIf { it.isNotBlank() }?.let { append("\nอุปกรณ์: $it") }
+        }
+        val bt = btOutput(am) != null
+        badge.value = when {
+            matched -> "BIT-PERFECT"
+            hw > 0 && hw != sr -> "CONVERTED"
+            bt && dev == null -> "BLUETOOTH"
+            else -> "DIRECT"
+        }
+        badgeReason.value = when {
+            matched -> "ระบบ Android ยอมรับ Bit-Perfect ที่ $hw Hz"
+            hw > 0 && hw != sr -> "ปลายทางรับ $sr Hz ไม่ได้ — แปลงเป็น $hw Hz"
+            bt && dev == null -> "บลูทูธส่งผ่านโคเดก ไม่ใช่ Bit-Perfect"
+            why.isNotEmpty() -> why
+            else -> "ข้าม DSP แล้ว แต่ระบบอาจรีแซมเปิลต่อ"
         }
         dbg.append("engine: requested=$rate Hz fmt=$fmt → opened=${if (hw > 0) hw else -1} Hz fmt=$actFmt exclusive=$excl\n")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && dev != null) {
@@ -275,6 +318,7 @@ object HiResDirect {
         NativeAudioBridge.startEngineEx(def, 0)
         curRate = def
         status.value = "ปิดอยู่"
+        refreshIdleBadge()
         DiagLog.log("DIRECT", "off — engine back to $def Hz float")
     }
 

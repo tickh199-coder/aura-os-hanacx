@@ -15,11 +15,19 @@ fun HiResDirectCard(tokens: AuraThemeTokens, alpha: Float) {
     val on by HiResDirect.enabled
     val status by HiResDirect.status
     val bp by HiResDirect.bitPerfect
+    val badge by HiResDirect.badge
+    val reason by HiResDirect.badgeReason
     ProCard(
         "Hi-Res Direct (Bit-Perfect)",
         "ส่งเสียงตรงถึง DAC ไม่ผ่านการปรับแต่งใดๆ ที่เรทเดียวกับไฟล์",
         tokens, alpha
     ) {
+        Text(
+            "เส้นทางเสียง: $badge",
+            color = if (badge == "BIT-PERFECT" || badge == "DIRECT") tokens.accent else tokens.textPrimary,
+            fontSize = 12.sp, fontWeight = FontWeight.Bold
+        )
+        if (reason.isNotEmpty()) Text(reason, color = tokens.textSecondary, fontSize = 11.sp, lineHeight = 15.sp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("เปิดโหมด Hi-Res Direct", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)

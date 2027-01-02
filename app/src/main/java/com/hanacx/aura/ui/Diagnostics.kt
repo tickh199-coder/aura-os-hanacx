@@ -387,6 +387,7 @@ fun buildDiagReport(ctx: Context, d: DiagInput, withLogcat: Boolean): String {
     sb.append("\n--- PLAYBACK ---\n")
     sb.append("decoder: ${com.hanacx.aura.audio.AuraTrackStreamer.lastSourceInfo.ifBlank { "(none yet)" }}\n")
     sb.append("hi-res direct: ${if (com.hanacx.aura.audio.HiResDirect.enabled.value) com.hanacx.aura.audio.HiResDirect.status.value.replace("\n", " | ") else "off"}\n")
+    sb.append("signal path: ${com.hanacx.aura.audio.HiResDirect.badge.value} — ${com.hanacx.aura.audio.HiResDirect.badgeReason.value}\n")
     if (com.hanacx.aura.audio.HiResDirect.enabled.value) sb.append("usb dac detail:\n").append(com.hanacx.aura.audio.HiResDirect.detail.prependIndent("  ")).append('\n')
     run {
         val ud = com.hanacx.aura.audio.UsbDirect

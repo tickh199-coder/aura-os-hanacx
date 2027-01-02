@@ -21,7 +21,7 @@ The owner has given standing permission to choose upgrades (UI or audio quality/
 ## Audio facts worth remembering
 - Engine: Oboe/AAudio, float; integer output formats (16/24/32) are used only by Hi-Res Direct. Resampler is windowed-sinc (measured ~-142 dBc alias at 20 kHz; longer kernel gains ~2 dB for +35% CPU, left alone).
 - Hi-Res Direct (`audio/HiResDirect.kt`): forces DSP bypass, opens the stream at the file rate, asks Android 14+ for a bit-perfect mixer on a USB DAC. Not available while capturing other apps (capture is fixed at 48 kHz).
-- In-app decoders (`cpp/native_decoder.hpp`): FLAC/WAV via dr_libs, DSF/DSDIFF to 176.4/192 kHz via per-byte-table FIR; anything else (or any failure) falls back to MediaCodec. APE/WavPack/ALAC are not supported.
+- In-app decoders (`cpp/native_decoder.hpp`): FLAC/WAV via dr_libs, DSF/DSDIFF to 176.4/192 kHz via per-byte-table FIR; AIFF/AIFC (`decoder_aiff.hpp`), ALAC in M4A (`decoder_alac.hpp`, vendored Apple ALAC + own MP4 table reader, stereo only), WavPack (`decoder_wavpack.hpp`, vendored libwavpack); all are sniffed by magic bytes in `openSource`. Anything else (or any failure, e.g. AAC in .m4a) falls back to MediaCodec. APE is not supported. Signal-path badge: `HiResDirect.badge/badgeReason` (BIT-PERFECT/DIRECT/CONVERTED/BLUETOOTH/DSP).
 - Capture over Bluetooth always echoes (source app + processed copy); recommend System Effect Mode or wired/DAC.
 - Radio: reconnect with back-off, `NetWatch`; a station that never played gives up after 4 tries.
 - The diagnostic report (Diagnostics.kt) is the main feedback channel: add a line there for anything new that could fail on device.
@@ -36,5 +36,5 @@ The owner has given standing permission to choose upgrades (UI or audio quality/
 Done: offline banner (radio only); live-stream stall guard (15 s without progress -> drop and reconnect; the stuck MediaExtractor read is abandoned, not interrupted).
 1. Offline banner for capture/library-over-network use cases; an on-screen "reconnecting #n" indicator.
 2. PEQ page parity with the web prototype: preset pill bar under the graph, 5 tabs, lure/warp buttons; per-skin tuning.
-3. More decoders on demand (APE, WavPack, ALAC), DST-compressed DFF.
+3. APE decoder on demand, DST-compressed DFF, native DSD/DoP (needs DAC diagnostics).
 4. Confirm on device: capture latency "low" mode, resonance suppressor, dither, Hi-Res Direct on the owner's USB DAC, Auto-Preamp "balanced", UI zoom default 60%.
