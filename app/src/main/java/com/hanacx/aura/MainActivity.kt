@@ -341,7 +341,7 @@ fun AuraRootApp(hwSr: Int = 48000) {
             }
 
             val pickFilesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-                val okExt = setOf("flac", "wav", "mp3", "m4a", "aac", "ogg", "opus", "dsf", "dff", "wma", "mka", "amr", "3gp", "aif", "aiff", "mp4")
+                val okExt = setOf("flac", "wav", "mp3", "m4a", "aac", "ogg", "opus", "dsf", "dff", "wma", "mka", "amr", "3gp", "aif", "aiff", "aifc", "wv", "mp4")
                 val added = uris.mapNotNull { u ->
                     val name = ctx.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
                         ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "Audio Track"

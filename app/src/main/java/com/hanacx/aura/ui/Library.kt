@@ -82,7 +82,7 @@ object LibraryStore {
 
     /** Walks a picked folder; a "song.lrc" next to "song.flac" is attached to it. */
     fun scan(ctx: Context, tree: Uri): List<LocalTrack> {
-        val audio = setOf("flac", "wav", "mp3", "m4a", "aac", "ogg", "opus", "dsf", "dff", "wma", "mka", "amr", "3gp")
+        val audio = setOf("flac", "wav", "mp3", "m4a", "aac", "ogg", "opus", "dsf", "dff", "wma", "mka", "amr", "3gp", "aif", "aiff", "aifc", "wv")
         val out = mutableListOf<LocalTrack>()
         val queue = ArrayDeque(listOf(DocumentsContract.getTreeDocumentId(tree)))
         var folders = 0

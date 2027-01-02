@@ -335,12 +335,21 @@ public:
     }
 };
 
+} // namespace hx
+#include "decoder_aiff.hpp"
+#include "decoder_wavpack.hpp"
+#include "decoder_alac.hpp"
+namespace hx {
+
 // Sniffs the magic bytes (the file extension is not trusted: content:// URIs often have none). Takes ownership of fd.
 inline std::unique_ptr<PcmSource> openSource(int fd) {
     uint8_t m[12] = {0};
     if (::pread(fd, m, 12, 0) < 12) { ::close(fd); return nullptr; }
     if (!std::memcmp(m, "fLaC", 4)) { auto s = std::make_unique<FlacSource>(fd); if (s->open()) return s; return nullptr; }
     if (!std::memcmp(m, "RIFF", 4) && !std::memcmp(m + 8, "WAVE", 4)) { auto s = std::make_unique<WavSource>(fd); if (s->open()) return s; return nullptr; }
+    if (!std::memcmp(m, "FORM", 4) && (!std::memcmp(m + 8, "AIFF", 4) || !std::memcmp(m + 8, "AIFC", 4))) { auto s = std::make_unique<AiffSource>(fd); if (s->open()) return s; return nullptr; }
+    if (!std::memcmp(m + 4, "ftyp", 4)) { auto s = std::make_unique<AlacSource>(fd); if (s->open()) return s; return nullptr; }
+    if (!std::memcmp(m, "wvpk", 4)) { auto s = std::make_unique<WvSource>(fd); if (s->open()) return s; return nullptr; }
     if (!std::memcmp(m, "DSD ", 4) || !std::memcmp(m, "FRM8", 4)) { auto s = std::make_unique<DsdSource>(fd); if (s->open()) return s; return nullptr; }
     ::close(fd);
     return nullptr;

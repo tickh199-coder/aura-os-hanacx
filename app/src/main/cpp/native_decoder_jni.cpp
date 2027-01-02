@@ -16,13 +16,13 @@ JNIEXPORT jlong JNICALL Java_com_hanacx_aura_audio_NativeDecoder_open(JNIEnv*, j
     return s ? reinterpret_cast<jlong>(s.release()) : 0;
 }
 
-// out: [0] sample rate, [1] source channels, [2] bits per sample (1 for DSD), [3] kind (1 FLAC, 2 WAV, 3 DSD)
+// out: [0] sample rate, [1] source channels, [2] bits per sample (1 for DSD), [3] kind (1 FLAC, 2 WAV, 3 DSD, 4 AIFF, 5 ALAC, 6 WavPack)
 JNIEXPORT jboolean JNICALL Java_com_hanacx_aura_audio_NativeDecoder_info(JNIEnv* env, jobject, jlong h, jintArray out) {
     auto* s = reinterpret_cast<hx::PcmSource*>(h);
     if (!s || !out || env->GetArrayLength(out) < 4) return JNI_FALSE;
     const char* k = s->kind();
     const jint v[4] = { static_cast<jint>(s->rate()), static_cast<jint>(s->channels()), static_cast<jint>(s->bits()),
-                        k[0] == 'F' ? 1 : k[0] == 'W' ? 2 : 3 };
+                        !std::strcmp(k, "FLAC") ? 1 : !std::strcmp(k, "WAV") ? 2 : !std::strcmp(k, "AIFF") ? 4 : !std::strcmp(k, "ALAC") ? 5 : !std::strcmp(k, "WavPack") ? 6 : 3 };
     env->SetIntArrayRegion(out, 0, 4, v);
     return JNI_TRUE;
 }

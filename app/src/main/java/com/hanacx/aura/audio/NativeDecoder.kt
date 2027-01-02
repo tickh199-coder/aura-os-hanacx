@@ -19,5 +19,5 @@ object NativeDecoder {
     external fun read(handle: Long, buf: FloatArray, frames: Int): Int
     external fun close(handle: Long)
 
-    fun kindName(kind: Int) = when (kind) { 1 -> "FLAC"; 2 -> "WAV"; else -> "DSD" }
+    fun kindName(kind: Int) = when (kind) { 1 -> "FLAC"; 2 -> "WAV"; 4 -> "AIFF"; 5 -> "ALAC"; 6 -> "WavPack"; else -> "DSD" }
 }
