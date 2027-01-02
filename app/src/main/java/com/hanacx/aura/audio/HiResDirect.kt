@@ -28,6 +28,8 @@ object HiResDirect {
     val status = mutableStateOf("ปิดอยู่")
     val bitPerfect = mutableStateOf(false)
     /** Short badge for the signal path (BIT-PERFECT / DIRECT / CONVERTED / BLUETOOTH / DSP) and the plain-language reason behind it. */
+    /** Automatic mode (default): Direct switches itself on while a USB DAC is connected and off otherwise; flipping the manual switch turns this off. */
+    val autoMode = mutableStateOf(true)
     val badge = mutableStateOf("DSP")
     val badgeReason = mutableStateOf("")
     /** With a USB DAC plugged in and Direct off: open the engine at the file's own rate (up to 96 kHz) instead of the phone's 48 kHz. */
@@ -54,6 +56,11 @@ object HiResDirect {
         appCtx = ctx.applicationContext
         enabled.value = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("on", false)
         matchUsbRate.value = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("match_usb", true)
+        autoMode.value = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("auto", true)
+        if (autoMode.value) {
+            val amA = ctx.getSystemService(AudioManager::class.java)
+            enabled.value = amA != null && usbOutput(amA) != null
+        }
         if (enabled.value) status.value = "เปิดอยู่ · รอเพลงเริ่มเล่นเพื่อตั้งเรทตามไฟล์"
         if (enabled.value) scope.launch { UsbDirect.probe() }     // learn the DAC's top rate so the first DSD file can already use it
         updateDsdLimit()
@@ -128,9 +135,33 @@ object HiResDirect {
         DiagLog.log("USBRATE", "engine back to $def Hz")
     }
 
+    fun setAutoMode(on: Boolean) {
+        autoMode.value = on
+        appCtx?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean("auto", on)?.apply()
+        if (on) applyAuto() else refreshIdleBadge()
+    }
+
+    /** Auto mode: Direct follows the USB DAC. */
+    private fun applyAuto() {
+        if (!autoMode.value) return
+        val am = appCtx?.getSystemService(AudioManager::class.java) ?: return
+        val want = usbOutput(am) != null
+        if (want != enabled.value) {
+            DiagLog.log("DIRECT", "auto: USB DAC ${if (want) "connected" else "gone"} → Direct ${if (want) "on" else "off"}")
+            applyEnabled(want, persist = false)
+        }
+    }
+
+    /** Manual switch: takes the app out of automatic mode. */
     fun setEnabled(on: Boolean) {
+        autoMode.value = false
+        appCtx?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean("auto", false)?.apply()
+        applyEnabled(on, persist = true)
+    }
+
+    private fun applyEnabled(on: Boolean, persist: Boolean) {
         enabled.value = on
-        appCtx?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean("on", on)?.apply()
+        if (persist) appCtx?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean("on", on)?.apply()
         updateDsdLimit()
         scope.launch {
             if (on) {
@@ -156,6 +187,7 @@ object HiResDirect {
     fun onUsbLost() { scope.launch { UsbDirect.stop(); if (enabled.value && lastSrc > 0) applyRate(lastSrc) } }
 
     private fun reapply() {
+        applyAuto()
         refreshIdleBadge()
         if (enabled.value) UsbDirect.probe() else UsbDirect.maxRate = 0
         updateDsdLimit()

@@ -15,6 +15,7 @@ fun HiResDirectCard(tokens: AuraThemeTokens, alpha: Float) {
     val on by HiResDirect.enabled
     val status by HiResDirect.status
     val bp by HiResDirect.bitPerfect
+    val auto by HiResDirect.autoMode
     val badge by HiResDirect.badge
     val reason by HiResDirect.badgeReason
     ProCard(
@@ -28,6 +29,16 @@ fun HiResDirectCard(tokens: AuraThemeTokens, alpha: Float) {
             fontSize = 12.sp, fontWeight = FontWeight.Bold
         )
         if (reason.isNotEmpty()) Text(reason, color = tokens.textSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("อัตโนมัติ (แนะนำ)", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "เสียบ USB DAC → เปิด Direct เอง (ข้าม EQ/เอฟเฟกต์) ถอด DAC หรือใช้ลำโพง/บลูทูธ → กลับมาใช้ EQ ตามปกติ ถ้าต้องการใช้ EQ กับ DAC ให้ปิดสวิตช์นี้แล้วปิด Direct",
+                    color = tokens.textSecondary, fontSize = 11.sp, lineHeight = 15.sp
+                )
+            }
+            Switch(checked = auto, onCheckedChange = { HiResDirect.setAutoMode(it) })
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("เปิดโหมด Hi-Res Direct", color = tokens.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
